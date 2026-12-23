@@ -729,6 +729,25 @@ static NTSTATUS SpmiInit(PBATT_CTX c)
     c->WrMisc  = MapWriteChannel(c->ApidMisc, ow_misc);
     c->WrPdphy = MapWriteChannel(c->ApidPdphy, ow_pd);
     c->WrGpio12 = MapWriteChannel(c->ApidGpio12, ow_g12);
+    /* Enable PM8150B GPIO 5 (0x2C4, vdd_boost_vreg): shared 5V boost feeding FTS521 touch AVDD & OTG */
+    {
+        ULONG ow_g5 = 0xFF;
+        ULONG apid_g5 = SpmiFindApid(c, 0x2C4u, channels, &ow_g5);
+        if (apid_g5 != SPMI_NO_APID && ow_g5 == 0) {
+            PUCHAR wr_g5 = MapWriteChannel((USHORT)apid_g5, ow_g5);
+            if (wr_g5) {
+                SpmiWriteByte(wr_g5, 0x41, 0x00); /* VIN0 */
+                SpmiWriteByte(wr_g5, 0x45, 0x01); /* CMOS push-pull */
+                SpmiWriteByte(wr_g5, 0x44, 0x80); /* OUTPUT HIGH */
+                SpmiWriteByte(wr_g5, 0x40, 0x01); /* MODE = OUTPUT */
+                SpmiWriteByte(wr_g5, 0x46, 0x80); /* MASTER_EN */
+                MmUnmapIoSpace(wr_g5, 0x1000);
+                UCHAR v44 = 0;
+                SpmiReadByte(c, (USHORT)apid_g5, 0x44, &v44);
+                BattLog("spmi: vdd_boost_vreg PM8150B_GPIO5(0x2C4 apid=%u) ENABLED (0x44=%02x)\n", apid_g5, v44);
+            }
+        }
+    }
     Smb5InitHw(c);
     return STATUS_SUCCESS;
 }
@@ -809,9 +828,17 @@ static BOOLEAN ReadHardwareSampleLocked(PBATT_CTX c, UMI_BATT_SAMPLE *out)
     if (c->ApidTypec != SPMI_NO_APID) {
         SpmiReadByte(c, c->ApidTypec, REG_TYPEC_SRC_STATUS, &tc_src);
         SpmiReadByte(c, c->ApidTypec, REG_TYPEC_MISC_STATUS, &tc_misc);
-        /* Source attached: CC_ATTACHED (bit0) + SNK_SRC_MODE=SRC (bit6), excluding audio Ra/Ra (0x01) */
-        if (((tc_misc & 0x41u) == 0x41u && (tc_src & 0x1Fu) != 0x01u) || (tc_src & 0x0Cu))
-            otg_src = TRUE;
+        /* Source attached: CC_ATTACHED (bit0) + SNK_SRC_MODE=SRC (bit6).
+         * Exclude audio Ra/Ra (0x01) only on initial attach; once OTG+VCONN is active,
+         * active USB-C hubs can transiently report tc_src=0x01 while staying attached in SRC mode,
+         * so keep OTG VBUS latched ON until CC_ATTACHED or SRC mode drops. */
+        if (c->PrevOtgOn) {
+            if ((tc_misc & 0x41u) == 0x41u || (tc_src & 0x0Cu))
+                otg_src = TRUE;
+        } else {
+            if (((tc_misc & 0x41u) == 0x41u && (tc_src & 0x1Fu) != 0x01u) || (tc_src & 0x0Cu))
+                otg_src = TRUE;
+        }
     }
     if (c->WrDcdc && otg_src != c->PrevOtgOn) {
         /* 1. Drive Xiaomi Mi 10 external 5V OTG boost IC via PM8150B GPIO12 (0xCB00, active-high) */

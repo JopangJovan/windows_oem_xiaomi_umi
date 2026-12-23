@@ -1,0 +1,57 @@
+[Version]
+Signature="$WINDOWS NT$"
+Class=System
+ClassGuid={4d36e97d-e325-11ce-bfc1-08002be10318}
+Provider=%Provider%
+DriverVer=12/23/2026,1.0.0.12
+CatalogFile=umi-haptics.cat
+PnpLockdown=1
+
+[Manufacturer]
+%Provider%=Models,NTARM64
+
+[Models.NTARM64]
+%Device%=Install,ROOT\UMI_HAPTICS
+%Device%=Install,ACPI\UMI000A
+
+[DestinationDirs]
+Files=13
+
+[SourceDisksNames]
+1=%Disk%
+
+[SourceDisksFiles]
+umi-haptics.sys=1
+
+[Install.NT]
+CopyFiles=Files
+
+[Files]
+umi-haptics.sys
+
+[Install.NT.HW]
+AddReg=Filter
+
+[Filter]
+HKR,,LowerFilters,0x00010008,"vhf"
+
+[Install.NT.Services]
+AddService=UmiHaptics,0x2,Service
+
+[Service]
+DisplayName=%Device%
+ServiceType=1
+StartType=3
+ErrorControl=1
+ServiceBinary=%13%\umi-haptics.sys
+
+[Install.NT.Wdf]
+KmdfService=UmiHaptics,Wdf
+
+[Wdf]
+KmdfLibraryVersion=1.31
+
+[Strings]
+Provider="UMI development"
+Device="Xiaomi Mi 10 AW8697 Haptics & SM8250 Temperature Sensor"
+Disk="UMI Haptics & Thermal Package"

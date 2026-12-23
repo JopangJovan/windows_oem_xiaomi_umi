@@ -14,6 +14,8 @@
 #define HID_RPT_ALS     4u
 #define HID_RPT_BARO    5u
 #define HID_RPT_COMP    6u
+#define HID_RPT_GRAV    7u
+#define HID_RPT_LINACC  8u
 
 /* HUTRR39 Named Array Feature & Input Report Macros (1-based Logical Min=1) */
 #define HID_SNS_FEATURE_PROPS(cs_lo, cs_hi) \
@@ -131,6 +133,24 @@ static const UCHAR g_SensorHidDesc[] = {
     HID_SNS_INPUT_HDR,
     0x0A, 0x31, 0x04,
     0x15, 0x00, 0x27, 0xFF, 0xFF, 0x03, 0x00, 0x55, 0x0B, 0x75, 0x20, 0x95, 0x01, 0x81, 0x02,
+    0xC0,
+
+    /* ---- Report ID 7: Gravity Vector (0x7C) ---- */
+    0x05, 0x20, 0x09, 0x7C, 0xA1, 0x01,
+    0x85, HID_RPT_GRAV,
+    HID_SNS_FEATURE_PROPS(0x52, 0x14),
+    HID_SNS_INPUT_HDR,
+    0x0A, 0x53, 0x04, 0x0A, 0x54, 0x04, 0x0A, 0x55, 0x04,
+    0x16, 0x01, 0x80, 0x26, 0xFF, 0x7F, 0x55, 0x0D, 0x75, 0x10, 0x95, 0x03, 0x81, 0x02,
+    0xC0,
+
+    /* ---- Report ID 8: Linear Accelerometer (0x7B) ---- */
+    0x05, 0x20, 0x09, 0x7B, 0xA1, 0x01,
+    0x85, HID_RPT_LINACC,
+    HID_SNS_FEATURE_PROPS(0x52, 0x14),
+    HID_SNS_INPUT_HDR,
+    0x0A, 0x53, 0x04, 0x0A, 0x54, 0x04, 0x0A, 0x55, 0x04,
+    0x16, 0x01, 0x80, 0x26, 0xFF, 0x7F, 0x55, 0x0D, 0x75, 0x10, 0x95, 0x03, 0x81, 0x02,
     0xC0
 };
 
@@ -198,9 +218,13 @@ typedef struct {
 #pragma pack(pop)
 
 static VHFHANDLE g_Vhf = NULL;
-static HID_SNS_FEATURE   g_Feat[7];
+static HID_SNS_FEATURE   g_Feat[9];
 static HID_SNS_MAG_FEAT  g_MagFeat;
 static HID_SNS_3AXIS_IN  g_Last3[3]; /* 1=accel, 2=gyro */
+static HID_SNS_3AXIS_IN  g_LastGrav; /* 7=gravity */
+static HID_SNS_3AXIS_IN  g_LastLin;  /* 8=linear accel */
+static s32               g_GravFilt[3] = { 0, 0, -1000 };
+static BOOLEAN           g_GravInit = FALSE;
 static HID_SNS_MAG_IN    g_LastMag;  /* 3=mag */
 static HID_SNS_COMP_IN   g_LastComp; /* 6=compass */
 static HID_SNS_1VAL_IN   g_Last1[6]; /* 4=als, 5=baro */
@@ -241,7 +265,7 @@ static VOID EvtVhfGetFeature(PVOID Ctx, VHFOPERATIONHANDLE Op, PVOID Unused, PHI
     UNREFERENCED_PARAMETER(Ctx); UNREFERENCED_PARAMETER(Unused);
     u8 id = Pkt->reportId;
     if (g_hid_feat_logs < 16) { g_hid_feat_logs++; umi_log("hid: GetFeature id=%u len=%u\n", id, Pkt->reportBufferLen); }
-    if (id >= 1 && id <= 6 && Pkt->reportBufferLen >= sizeof(HID_SNS_FEATURE)) {
+    if (id >= 1 && id <= 8 && Pkt->reportBufferLen >= sizeof(HID_SNS_FEATURE)) {
         RtlCopyMemory(Pkt->reportBuffer, &g_Feat[id], sizeof(HID_SNS_FEATURE));
         VhfAsyncOperationComplete(Op, STATUS_SUCCESS);
     } else {
@@ -254,7 +278,7 @@ static VOID EvtVhfSetFeature(PVOID Ctx, VHFOPERATIONHANDLE Op, PVOID Unused, PHI
     UNREFERENCED_PARAMETER(Ctx); UNREFERENCED_PARAMETER(Unused);
     u8 id = Pkt->reportId;
     if (g_hid_feat_logs < 16) { g_hid_feat_logs++; umi_log("hid: SetFeature id=%u len=%u\n", id, Pkt->reportBufferLen); }
-    if (id >= 1 && id <= 6 && Pkt->reportBufferLen >= sizeof(HID_SNS_FEATURE)) {
+    if (id >= 1 && id <= 8 && Pkt->reportBufferLen >= sizeof(HID_SNS_FEATURE)) {
         RtlCopyMemory(&g_Feat[id], Pkt->reportBuffer, sizeof(HID_SNS_FEATURE));
         g_Feat[id].report_id = id;
         g_Feat[id].sensor_state = 2; /* Ready */
@@ -280,6 +304,14 @@ static VOID EvtVhfGetInputReport(PVOID Ctx, VHFOPERATIONHANDLE Op, PVOID Unused,
         g_LastComp.sensor_event = 5;
         RtlCopyMemory(Pkt->reportBuffer, &g_LastComp, sizeof(HID_SNS_COMP_IN));
         VhfAsyncOperationComplete(Op, STATUS_SUCCESS);
+    } else if (id == HID_RPT_GRAV && Pkt->reportBufferLen >= sizeof(HID_SNS_3AXIS_IN)) {
+        g_LastGrav.sensor_event = 5;
+        RtlCopyMemory(Pkt->reportBuffer, &g_LastGrav, sizeof(HID_SNS_3AXIS_IN));
+        VhfAsyncOperationComplete(Op, STATUS_SUCCESS);
+    } else if (id == HID_RPT_LINACC && Pkt->reportBufferLen >= sizeof(HID_SNS_3AXIS_IN)) {
+        g_LastLin.sensor_event = 5;
+        RtlCopyMemory(Pkt->reportBuffer, &g_LastLin, sizeof(HID_SNS_3AXIS_IN));
+        VhfAsyncOperationComplete(Op, STATUS_SUCCESS);
     } else if ((id == 4 || id == 5) && Pkt->reportBufferLen >= sizeof(HID_SNS_1VAL_IN)) {
         g_Last1[id].sensor_event = 5; /* Poll Response */
         RtlCopyMemory(Pkt->reportBuffer, &g_Last1[id], sizeof(HID_SNS_1VAL_IN));
@@ -292,7 +324,7 @@ static VOID EvtVhfGetInputReport(PVOID Ctx, VHFOPERATIONHANDLE Op, PVOID Unused,
 NTSTATUS umi_hid_init(PVOID WdfDevicePtr)
 {
     WDFDEVICE dev = (WDFDEVICE)WdfDevicePtr;
-    for (u8 id = 1; id <= 6; id++) {
+    for (u8 id = 1; id <= 8; id++) {
         g_Feat[id].report_id = id;
         g_Feat[id].conn_type = 1;
         g_Feat[id].report_state = 2;
@@ -301,6 +333,8 @@ NTSTATUS umi_hid_init(PVOID WdfDevicePtr)
         g_Feat[id].report_interval = 100;
         g_Feat[id].change_sens = 0;
     }
+    g_LastGrav.report_id = HID_RPT_GRAV; g_LastGrav.sensor_state = 2; g_LastGrav.sensor_event = 4; g_LastGrav.z = -1000;
+    g_LastLin.report_id = HID_RPT_LINACC; g_LastLin.sensor_state = 2; g_LastLin.sensor_event = 4;
     g_MagFeat.report_id = HID_RPT_MAG;
     g_MagFeat.conn_type = 1; g_MagFeat.report_state = 2; g_MagFeat.power_state = 2;
     g_MagFeat.sensor_state = 2; g_MagFeat.report_interval = 100;
@@ -349,13 +383,35 @@ void umi_hid_submit_sensor(u32 kind, s32 v0, s32 v1, s32 v2)
     if (!g_Vhf || kind < 1 || kind > 5) return;
     NTSTATUS st = STATUS_SUCCESS;
     if (kind == HID_RPT_ACCEL) {
+        s16 ax = clamp_s16(-((s64)v0 * 1000) / 9807);
+        s16 ay = clamp_s16(-((s64)v1 * 1000) / 9807);
+        s16 az = clamp_s16(-((s64)v2 * 1000) / 9807);
         g_Last3[1].report_id = 1; g_Last3[1].sensor_state = 2; g_Last3[1].sensor_event = 4;
         /* Windows HID Accelerometer uses negated gravity convention vs Android/SLPI */
-        g_Last3[1].x = clamp_s16(-((s64)v0 * 1000) / 9807);
-        g_Last3[1].y = clamp_s16(-((s64)v1 * 1000) / 9807);
-        g_Last3[1].z = clamp_s16(-((s64)v2 * 1000) / 9807);
+        g_Last3[1].x = ax; g_Last3[1].y = ay; g_Last3[1].z = az;
         HID_XFER_PACKET p = { (PUCHAR)&g_Last3[1], sizeof(HID_SNS_3AXIS_IN), 1 };
         st = VhfReadReportSubmit(g_Vhf, &p);
+
+        /* Low-pass Gravity Vector (0x7C) & high-pass Linear Accelerometer (0x7B) */
+        if (!g_GravInit) {
+            g_GravFilt[0] = ax; g_GravFilt[1] = ay; g_GravFilt[2] = az;
+            g_GravInit = TRUE;
+        } else {
+            g_GravFilt[0] = (g_GravFilt[0] * 7 + ax) / 8;
+            g_GravFilt[1] = (g_GravFilt[1] * 7 + ay) / 8;
+            g_GravFilt[2] = (g_GravFilt[2] * 7 + az) / 8;
+        }
+        g_LastGrav.report_id = HID_RPT_GRAV; g_LastGrav.sensor_state = 2; g_LastGrav.sensor_event = 4;
+        g_LastGrav.x = (s16)g_GravFilt[0]; g_LastGrav.y = (s16)g_GravFilt[1]; g_LastGrav.z = (s16)g_GravFilt[2];
+        HID_XFER_PACKET pg = { (PUCHAR)&g_LastGrav, sizeof(HID_SNS_3AXIS_IN), HID_RPT_GRAV };
+        VhfReadReportSubmit(g_Vhf, &pg);
+
+        g_LastLin.report_id = HID_RPT_LINACC; g_LastLin.sensor_state = 2; g_LastLin.sensor_event = 4;
+        g_LastLin.x = clamp_s16((s64)ax - g_GravFilt[0]);
+        g_LastLin.y = clamp_s16((s64)ay - g_GravFilt[1]);
+        g_LastLin.z = clamp_s16((s64)az - g_GravFilt[2]);
+        HID_XFER_PACKET pl = { (PUCHAR)&g_LastLin, sizeof(HID_SNS_3AXIS_IN), HID_RPT_LINACC };
+        VhfReadReportSubmit(g_Vhf, &pl);
     } else if (kind == HID_RPT_GYRO) {
         g_Last3[2].report_id = 2; g_Last3[2].sensor_state = 2; g_Last3[2].sensor_event = 4;
         g_Last3[2].x = clamp_s16(((s64)v0 * 5730) / 1000);

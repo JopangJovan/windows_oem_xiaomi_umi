@@ -128,13 +128,15 @@ class CUmiWaveRTStream : public IMiniportWaveRTStream, public CUnknown
     u8      *m_buf;
     u32      m_buf_size;
     KSSTATE  m_state;
+    BOOLEAN  m_capture;
 
 public:
     DECLARE_STD_UNKNOWN();
-    CUmiWaveRTStream(PUNKNOWN outer) : CUnknown(outer), m_buf(NULL), m_buf_size(0), m_state(KSSTATE_STOP) {}
+    CUmiWaveRTStream(PUNKNOWN outer, BOOLEAN capture = FALSE)
+        : CUnknown(outer), m_buf(NULL), m_buf_size(0), m_state(KSSTATE_STOP), m_capture(capture) {}
     ~CUmiWaveRTStream()
     {
-        umi_sound_stop_playback();
+        if (m_capture) umi_mic_stop_capture(); else umi_sound_stop_playback();
         if (m_buf) { ExFreePoolWithTag(m_buf, UMI_TAG); m_buf = NULL; }
     }
 
@@ -167,7 +169,7 @@ public:
     STDMETHODIMP_(VOID) FreeAudioBuffer(_In_opt_ PMDL AudioBufferMdl, _In_ ULONG BufferSize) override
     {
         UNREFERENCED_PARAMETER(BufferSize);
-        umi_sound_stop_playback();
+        if (m_capture) umi_mic_stop_capture(); else umi_sound_stop_playback();
         if (AudioBufferMdl) IoFreeMdl(AudioBufferMdl);
         if (m_buf) { ExFreePoolWithTag(m_buf, UMI_TAG); m_buf = NULL; m_buf_size = 0; }
     }
@@ -199,12 +201,13 @@ public:
 
     STDMETHODIMP_(NTSTATUS) SetState(_In_ KSSTATE State) override
     {
-        umi_log("wavert: SetState %u -> %u\n", (u32)m_state, (u32)State);
+        umi_log("wavert(%s): SetState %u -> %u\n", m_capture ? "cap" : "ren", (u32)m_state, (u32)State);
         if (State == KSSTATE_RUN && m_state != KSSTATE_RUN) {
             if (!m_buf || !m_buf_size) return STATUS_INVALID_DEVICE_STATE;
-            if (!umi_sound_start_playback(m_buf, m_buf_size)) return STATUS_UNSUCCESSFUL;
+            BOOLEAN ok = m_capture ? umi_mic_start_capture(m_buf, m_buf_size) : umi_sound_start_playback(m_buf, m_buf_size);
+            if (!ok) return STATUS_UNSUCCESSFUL;
         } else if (State != KSSTATE_RUN && m_state == KSSTATE_RUN) {
-            umi_sound_stop_playback();
+            if (m_capture) umi_mic_stop_capture(); else umi_sound_stop_playback();
         }
         m_state = State;
         return STATUS_SUCCESS;
@@ -212,9 +215,14 @@ public:
 
     STDMETHODIMP_(NTSTATUS) GetPosition(_Out_ PKSAUDIO_POSITION Position) override
     {
-        u64 pos = umi_sound_get_position();
-        Position->PlayOffset = pos;
-        Position->WriteOffset = m_buf_size ? ((pos + 3840) % m_buf_size) : 0;
+        u64 pos = m_capture ? umi_mic_get_position() : umi_sound_get_position();
+        if (m_capture) {
+            Position->WriteOffset = pos;
+            Position->PlayOffset = m_buf_size ? (pos % m_buf_size) : 0;
+        } else {
+            Position->PlayOffset = pos;
+            Position->WriteOffset = m_buf_size ? ((pos + 3840) % m_buf_size) : 0;
+        }
         return STATUS_SUCCESS;
     }
 };
@@ -260,27 +268,40 @@ static PCPIN_DESCRIPTOR g_WavePins[] = {
         1, 1, 0, NULL,
         { 0, NULL, 0, NULL, 1, g_WavePinDataRangePtrs, KSPIN_DATAFLOW_IN, KSPIN_COMMUNICATION_SINK, &KSCATEGORY_AUDIO, NULL, 0 }
     },
-    /* Pin 1: Bridge to topology */
+    /* Pin 1: Render bridge to topology */
     {
         0, 0, 0, NULL,
         { 0, NULL, 0, NULL, 1, g_BridgeDataRangePtrs, KSPIN_DATAFLOW_OUT, KSPIN_COMMUNICATION_NONE, &KSCATEGORY_AUDIO, NULL, 0 }
+    },
+    /* Pin 2: Capture stream source */
+    {
+        1, 1, 0, NULL,
+        { 0, NULL, 0, NULL, 1, g_WavePinDataRangePtrs, KSPIN_DATAFLOW_OUT, KSPIN_COMMUNICATION_SINK, &KSCATEGORY_AUDIO, NULL, 0 }
+    },
+    /* Pin 3: Capture bridge from mic topology */
+    {
+        0, 0, 0, NULL,
+        { 0, NULL, 0, NULL, 1, g_BridgeDataRangePtrs, KSPIN_DATAFLOW_IN, KSPIN_COMMUNICATION_NONE, &KSCATEGORY_AUDIO, NULL, 0 }
     }
 };
 
 static PCNODE_DESCRIPTOR g_WaveNodes[] = {
-    { 0, NULL, &KSNODETYPE_DAC, NULL }
+    { 0, NULL, &KSNODETYPE_DAC, NULL },
+    { 0, NULL, &KSNODETYPE_ADC, NULL }
 };
 
 static PCCONNECTION_DESCRIPTOR g_WaveConns[] = {
     { PCFILTER_NODE, 0, 0, 1 },
-    { 0, 0, PCFILTER_NODE, 1 }
+    { 0, 0, PCFILTER_NODE, 1 },
+    { PCFILTER_NODE, 3, 1, 1 },
+    { 1, 0, PCFILTER_NODE, 2 }
 };
 
 static PCFILTER_DESCRIPTOR g_WaveFilterDesc = {
     0, NULL,
-    sizeof(PCPIN_DESCRIPTOR), 2, g_WavePins,
-    sizeof(PCNODE_DESCRIPTOR), 1, g_WaveNodes,
-    2, g_WaveConns, 0, NULL
+    sizeof(PCPIN_DESCRIPTOR), 4, g_WavePins,
+    sizeof(PCNODE_DESCRIPTOR), 2, g_WaveNodes,
+    4, g_WaveConns, 0, NULL
 };
 
 class CUmiWaveRT : public IMiniportWaveRT, public CUnknown
@@ -337,8 +358,7 @@ public:
         UNREFERENCED_PARAMETER(PortStream);
         UNREFERENCED_PARAMETER(Pin);
         UNREFERENCED_PARAMETER(DataFormat);
-        if (Capture) return STATUS_NOT_SUPPORTED;
-        CUmiWaveRTStream *s = new CUmiWaveRTStream(NULL);
+        CUmiWaveRTStream *s = new CUmiWaveRTStream(NULL, Capture);
         if (!s) return STATUS_INSUFFICIENT_RESOURCES;
         s->AddRef();
         *Stream = (PMINIPORTWAVERTSTREAM)s;
@@ -508,16 +528,33 @@ static PCFILTER_DESCRIPTOR g_TopoFilterDesc = {
     3, g_TopoConns, 0, NULL
 };
 
+static PCPIN_DESCRIPTOR g_MicTopoPins[] = {
+    { 0, 0, 0, NULL, { 0, NULL, 0, NULL, 1, g_BridgeDataRangePtrs, KSPIN_DATAFLOW_IN,  KSPIN_COMMUNICATION_NONE, &KSNODETYPE_MICROPHONE, NULL, 0 } },
+    { 0, 0, 0, NULL, { 0, NULL, 0, NULL, 1, g_BridgeDataRangePtrs, KSPIN_DATAFLOW_OUT, KSPIN_COMMUNICATION_NONE, &KSCATEGORY_AUDIO,      NULL, 0 } }
+};
+
+static PCCONNECTION_DESCRIPTOR g_MicTopoConns[] = {
+    { PCFILTER_NODE, 0, PCFILTER_NODE, 1 }
+};
+
+static PCFILTER_DESCRIPTOR g_MicTopoFilterDesc = {
+    0, &g_TopoFilterAuto,
+    sizeof(PCPIN_DESCRIPTOR), 2, g_MicTopoPins,
+    0, 0, NULL,
+    1, g_MicTopoConns, 0, NULL
+};
+
 class CUmiTopology : public IMiniportTopology, public CUnknown
 {
+    PPCFILTER_DESCRIPTOR m_desc;
 public:
     DECLARE_STD_UNKNOWN();
-    CUmiTopology(PUNKNOWN outer) : CUnknown(outer) {}
+    CUmiTopology(PUNKNOWN outer, PPCFILTER_DESCRIPTOR desc = &g_TopoFilterDesc) : CUnknown(outer), m_desc(desc) {}
     ~CUmiTopology() {}
 
     STDMETHODIMP_(NTSTATUS) GetDescription(_Out_ PPCFILTER_DESCRIPTOR *Description) override
     {
-        *Description = &g_TopoFilterDesc;
+        *Description = m_desc;
         return STATUS_SUCCESS;
     }
 
@@ -555,10 +592,11 @@ static NTSTATUS StartDevice(_In_ PDEVICE_OBJECT DeviceObject, _In_ PIRP Irp, _In
         umi_log("wavert: umi_sound_open FAILED\n");
         return STATUS_DEVICE_HARDWARE_ERROR;
     }
+    umi_mic_open();
 
-    PPORT pWavePort = NULL, pTopoPort = NULL;
+    PPORT pWavePort = NULL, pTopoPort = NULL, pMicTopoPort = NULL;
     CUmiWaveRT *waveMini = NULL;
-    CUmiTopology *topoMini = NULL;
+    CUmiTopology *topoMini = NULL, *micTopoMini = NULL;
     NTSTATUS st = PcNewPort(&pWavePort, CLSID_PortWaveRT);
     if (!NT_SUCCESS(st)) goto fail;
     waveMini = new CUmiWaveRT(NULL);
@@ -572,7 +610,7 @@ static NTSTATUS StartDevice(_In_ PDEVICE_OBJECT DeviceObject, _In_ PIRP Irp, _In
 
     st = PcNewPort(&pTopoPort, CLSID_PortTopology);
     if (!NT_SUCCESS(st)) goto fail;
-    topoMini = new CUmiTopology(NULL);
+    topoMini = new CUmiTopology(NULL, &g_TopoFilterDesc);
     if (!topoMini) { st = STATUS_INSUFFICIENT_RESOURCES; goto fail; }
     topoMini->AddRef();
     st = pTopoPort->Init(DeviceObject, NULL, (PMINIPORT)topoMini, NULL, ResourceList);
@@ -582,14 +620,32 @@ static NTSTATUS StartDevice(_In_ PDEVICE_OBJECT DeviceObject, _In_ PIRP Irp, _In
     if (!NT_SUCCESS(st)) goto fail;
 
     st = PcRegisterPhysicalConnection(DeviceObject, (PUNKNOWN)pWavePort, 1, (PUNKNOWN)pTopoPort, 0);
+    if (!NT_SUCCESS(st)) goto fail;
+
+    st = PcNewPort(&pMicTopoPort, CLSID_PortTopology);
+    if (NT_SUCCESS(st)) {
+        micTopoMini = new CUmiTopology(NULL, &g_MicTopoFilterDesc);
+        if (micTopoMini) {
+            micTopoMini->AddRef();
+            if (NT_SUCCESS(pMicTopoPort->Init(DeviceObject, NULL, (PMINIPORT)micTopoMini, NULL, ResourceList)) &&
+                NT_SUCCESS(PcRegisterSubdevice(DeviceObject, (PWSTR)L"TopologyMic", pMicTopoPort))) {
+                PcRegisterPhysicalConnection(DeviceObject, (PUNKNOWN)pMicTopoPort, 1, (PUNKNOWN)pWavePort, 3);
+            }
+            micTopoMini->Release();
+        }
+        pMicTopoPort->Release();
+        pMicTopoPort = NULL;
+    }
     pWavePort->Release();
     pTopoPort->Release();
     umi_log("wavert: StartDevice complete st=0x%x\n", (u32)st);
-    return st;
+    return STATUS_SUCCESS;
 
 fail:
     if (pWavePort) pWavePort->Release();
     if (pTopoPort) pTopoPort->Release();
+    if (pMicTopoPort) pMicTopoPort->Release();
+    umi_mic_close();
     umi_sound_close();
     umi_log("wavert: StartDevice failed st=0x%x\n", (u32)st);
     return st;
@@ -597,7 +653,7 @@ fail:
 
 static NTSTATUS AddDevice(_In_ PDRIVER_OBJECT DriverObject, _In_ PDEVICE_OBJECT PhysicalDeviceObject)
 {
-    return PcAddAdapterDevice(DriverObject, PhysicalDeviceObject, StartDevice, 2, 0);
+    return PcAddAdapterDevice(DriverObject, PhysicalDeviceObject, StartDevice, 4, 0);
 }
 
 static PDRIVER_DISPATCH g_orig_pnp = NULL;
@@ -606,6 +662,7 @@ static NTSTATUS UmiPnpDispatch(_In_ PDEVICE_OBJECT DeviceObject, _In_ PIRP Irp)
     PIO_STACK_LOCATION sl = IoGetCurrentIrpStackLocation(Irp);
     if (sl->MinorFunction == IRP_MN_REMOVE_DEVICE || sl->MinorFunction == IRP_MN_STOP_DEVICE ||
         sl->MinorFunction == IRP_MN_SURPRISE_REMOVAL) {
+        umi_mic_close();
         umi_sound_close();
     }
     return g_orig_pnp(DeviceObject, Irp);

@@ -44,6 +44,7 @@
 #define ASM_CMD_RUN_V2      0x00010DAAu
 #define ASM_CMD_WRITE_V2    0x00010DABu
 #define ASM_EVT_WR_DONE_V2  0x00010D99u
+#define ASM_EVT_RD_DONE_V2  0x00010D9Au
 #define ASM_CMD_CLOSE       0x00010BCDu
 
 #define RATE                48000u
@@ -146,6 +147,10 @@ static BOOLEAN asm_events(u8 svc, u16 port, u32 op, u32 tok, const u32 *pay, u32
     if ((op == ASM_EVT_WR_DONE_V2 || op == APR_BASIC_RSP) && (tok & WRITE_TOKEN)) {
         InterlockedIncrement(&g_written_done);
         InterlockedOr(&g_returned_mask, (LONG)(1u << (tok & 31u)));
+        return TRUE;
+    }
+    if ((op == ASM_EVT_RD_DONE_V2 || op == APR_BASIC_RSP) && (tok & 0x40000000u)) {
+        umi_mic_on_read_done(tok);
         return TRUE;
     }
     return FALSE;
