@@ -9,17 +9,19 @@ These driver files are not perfect, typos may exist, feel free to file an issue 
 
 | Component | Driver | Status | Notes |
 |---|---|---|---|
-| **Touchscreen** | `Drivers/Touch/umi-touch.sys` (v0.1.0.10) | ✅ Working | Bit-banged I2C + VHF HID multitouch (`ACPI\UMI0002`) |
-| **Side Buttons** | `Drivers/Buttons/umi-buttons.sys` | ✅ Working | SPMI PMIC Arbiter observer + VHF HID (`ACPI\UMI0004`) |
+| **GPU & Display** | `Drivers/GPU/Adreno650.sys` + UMD (`Source/GPU/`) | ✅ Working | Full WDDM Adreno 650 GPU (Vulkan Freedreno/Turnip + D3D11 DXVK + D3D12 VKD3D) + SM8250 DSI0 AMOLED Brightness + Auto-Frequency + TSENS Thermal Throttling (`ACPI\VEN_QCOM&DEV_253A`) |
+| **Touchscreen** | `Drivers/Touch/umi-touch.sys` | ✅ Working | Bit-banged I2C + VHF HID 10-finger multitouch + I2C bus recovery + ghost-finger watchdog + kernel haptic tap hook (`ACPI\UMI0002`) |
+| **Haptics, Temp & Hall** | `Drivers/Haptics/umi-haptics.sys` (v1.0.0.12) | ✅ Working | AW8697 X-axis LRA (factory `aw8697_haptic.bin` Wave 8 linear click) + SM8250 TSENS0/TSENS1 HID Temperature Sensor (`0x33`) + TLMM_NORTH GPIO 14 Hall Sensor (`0x11`) (`ROOT\UMI_HAPTICS`) |
+| **Side Buttons** | `Drivers/Buttons/umi-buttons.sys` | ✅ Working | SPMI PMIC Arbiter observer + VHF HID Power/Volume buttons (`ACPI\UMI0004`) |
 | **WLAN + Internet** | `Platform/WLAN/` (`UmiWlan.efi` + non-coherent ACPI) | ✅ Working | QCA6390 SMMU Stage-1-disabled CB bypass (`SID 0x1c01`) + `PCI0._CCA=0` / IORT |
-| **Stereo Speakers** | `Drivers/Audio/umi-audio.sys` (v0.1.0.2) | ✅ Working | PortCls WaveRT + ADSP PIL/GLINK/APR + Dual CS35L41 HALO (`ACPI\UMI0005`) |
-| **Battery & Charging** | `Drivers/Battery/umi-battery.sys` (v1.0.0.3) | ✅ Working | KMDF Battery Miniclass + PM8150B Gen4 FG + SMB5 Sink-only (`ACPI\UMI0006`) |
+| **Stereo Speakers** | `Drivers/Audio/umi-audio.sys` | ✅ Working | PortCls WaveRT + ADSP PIL/GLINK/APR + Dual CS35L41 HALO (`ACPI\UMI0005`); WCD9380 SoundWire internal mic WIP |
+| **Battery & Charging** | `Drivers/Battery/umi-battery.sys` (v1.0.0.8) | ✅ Working | KMDF Battery Miniclass + PM8150B Gen4 FG + Auto 5V OTG + VCONN + USB-PD Sink (`ACPI\UMI0006`) |
 | **Bluetooth** | `Drivers/Bluetooth/umi-bt.sys` (v1.0.0.7) | ✅ Working | KMDF QCA6390 GENI UART6 + Qualcomm IBS + `MS_BTHX_BTHMINI` (`ACPI\UMI0007`) |
-| **Display & Brightness** | `Drivers/Display/umi-display.sys` (v1.0.0.4) | ✅ Working | WDDM KMDOD (UEFI GOP) + SM8250 DSI0 `0x51` AMOLED Brightness + Windows 11 Night Light (`RGB256x3x16` LUT) + 4-way Rotation (`0°/90°/180°/270°`) + D3 AMOLED blanking |
-| **Sensors & Auto-Rotation** | `Drivers/Sensors/umi-sensors.sys` (v1.0.0.14) | ✅ Working | SLPI PIL + FastRPC (`SID 0x0541`) + QMI `SNS_CLIENT_SVC` + HUTRR39 VHF HID (`ACPI\UMI0009`): Accelerometer / Auto-Rotation, Gyrometer, Magnetometer (`0x00C2`), Ambient Light, Barometer |
+| **Sensors & Auto-Rotation** | `Drivers/Sensors/umi-sensors.sys` | ✅ Working | SLPI PIL + FastRPC (`SID 0x0541`) + QMI `SNS_CLIENT_SVC` + HUTRR39 VHF HID (`ACPI\UMI0009`): Accelerometer / Native Auto-Rotation, Gyrometer, Magnetometer (`0x00C2`), Compass (`0x83`), Gravity Vector (`0x7C`), Linear Accelerometer (`0x7B`), Ambient Light (`0x41`), Barometer (`0x31`) |
 
 ## Resources
 
+- **Haptics Firmware**: Copy `Firmware/haptics/aw8697_haptic.bin` to `C:\Windows\System32\drivers\umi-haptics\aw8697_haptic.bin`.
 - **Audio Firmware**: Copy your phone's stock ADSP firmware (`adsp.mdt`, `adsp.b00`..`adsp.b18` from `/dev/block/by-name/modem/image/`) and CS35L41 firmware/calibration (`cs35l41-dsp1-spk-prot-revb2.wmfw`, `cs35l41-dsp1-spk-prot-revb2.bin`, `cs35l41-dsp1-spk-prot-RCV-revb2.bin`, `cs35l41_cal.bin`, `cs35l41_cal_right.bin`) to `C:\Windows\System32\drivers\umi-audio\`.
 - **Sensor Firmware & Registry**: Copy your phone's stock SLPI firmware (`slpi.mdt`, `slpi.b00`..`slpi.b19` from `/dev/block/by-name/modem/image/`) to `C:\Windows\System32\drivers\umi-sensors\` and your phone's `/mnt/vendor/persist/sensors/` + `/vendor/etc/sensors/sns_reg_config` + `/vendor/etc/sensors/config/*.json` to `C:\Windows\System32\drivers\umi-sensors\persist_sensors\`.
 - **USB Charging / Replug**: Switch Windows USB role to Device/Function mode (`UsbFn`):

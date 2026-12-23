@@ -336,25 +336,23 @@ static void mic_init_hw(void)
                 swr_write(g_wcd_dev_num, WCD_DIG_TX_ANA_MODE_0_1, 0x03u); /* ADC_MODE_VAL_NORMAL (4.8 MHz) */
                 swr_write(g_wcd_dev_num, WCD_ANA_TX_CH2, 0x00u);          /* Release TX ch0 hold */
 
-                /* Configure TX SoundWire Data Port 1 (Slave Port 1 -> Master Port 2 ADC1) in inactive bank
-                 * with COL_16 (n_col=7), ROW_50 (n_row=1), ssp_period=1, HCTRL 0..15, 16-bit word_len */
+                /* Exact kona-port-config.h tx_frame_params_default[1] (Master Port 2 / Slave Port 0 = ADC1):
+                 *   { si=1, off1=1, off2=0, hstart=0xFF, hstop=0xFF, wd_len=0xFF, bp_mode=0xFF, bgp=0xFF, lane=0 }
+                 * CRITICAL: Do NOT write wd_len/hctrl/bp_mode — ADC1 is a 1-bit PDM stream to TX_MACRO DEC0!
+                 */
                 u32 b_before = umi_rd32(g_tx_swrm, SWRM_MCP_STATUS) & 1u;
                 u32 bank = b_before ? 0u : 1u;
                 u16 base = (u16)(0x0120u + 0x10u * bank);
 
                 /* Slave Port 0 (DP1 = WCD9380 ADC1) data port registers */
-                swr_write(g_wcd_dev_num, 0x0103u, 0x0Fu);          /* SWRS_DP_BLOCK_CONTROL_1(0): 16-bit */
-                swr_write(g_wcd_dev_num, (u16)(base + 0u), 0x01u); /* ch_en = bit 0 (ADC1) */
-                swr_write(g_wcd_dev_num, (u16)(base + 1u), 0x01u); /* blk_pkg_mode = 1 */
-                swr_write(g_wcd_dev_num, (u16)(base + 2u), 0x03u); /* sinterval = 3 */
-                swr_write(g_wcd_dev_num, (u16)(base + 4u), 0x01u); /* offset1 = 1 */
-                swr_write(g_wcd_dev_num, (u16)(base + 6u), 0x0Fu); /* SWRS_DP_HCONTROL_BANK: hstart=0, hstop=15 */
+                swr_write(g_wcd_dev_num, (u16)(base + 0u), 0x01u); /* SWRS_DP_CHANNEL_ENABLE_BANK: ch 0 (ADC1) */
+                swr_write(g_wcd_dev_num, (u16)(base + 2u), 0x01u); /* SWRS_DP_SAMPLE_CONTROL_1_BANK: si = 1 */
+                swr_write(g_wcd_dev_num, (u16)(base + 4u), 0x01u); /* SWRS_DP_OFFSET_CONTROL_1_BANK: off1 = 1 */
+                swr_write(g_wcd_dev_num, (u16)(base + 5u), 0x00u); /* SWRS_DP_OFFSET_CONTROL_2_BANK: off2 = 0 */
+                swr_write(g_wcd_dev_num, (u16)(base + 8u), 0x00u); /* SWRS_DP_LANE_CONTROL_BANK: lane = 0 */
 
-                /* Master Port 2 (TX_SWRM ADC1) data port registers */
-                umi_wr32(g_tx_swrm, SWRM_DP_BLOCK_CTRL_1(2), 0x0Fu);
-                umi_wr32(g_tx_swrm, SWRM_DP_PORT_CTRL_2_BANK(2, bank), 0x01u); /* blk_pkg_mode = 1 */
-                umi_wr32(g_tx_swrm, SWRM_DP_PORT_HCTRL_BANK(2, bank), 0xF0u);  /* hstop=15<<4 | hstart=0 */
-                umi_wr32(g_tx_swrm, SWRM_DP_PORT_CTRL_BANK(2, bank), (0x01u << 24) | (0x01u << 8) | 0x03u);
+                /* Master Port 2 (TX_SWRM ADC1) data port register: ch_en=1<<24 | off2=0<<16 | off1=1<<8 | si=1 */
+                umi_wr32(g_tx_swrm, SWRM_DP_PORT_CTRL_BANK(2, bank), (0x01u << 24) | (0x01u << 8) | 0x01u);
 
                 /* Widen frame shape to ROW_50 (1) x COL_16 (7), ssp_period=1 (0<<16) and commit bank switch */
                 u32 fctrl = (1u << 3) | 7u;
@@ -365,10 +363,13 @@ static void mic_init_hw(void)
                          swr_pack(&bcast_id, (1u << 3) | 7u, 0x0Fu, (u16)(0x0060u + 0x10u * bank)));
                 umi_sleep_ms(15);
                 u32 b_after = umi_rd32(g_tx_swrm, SWRM_MCP_STATUS) & 1u;
-                umi_log("mic: SWR COL16 bank switch %u -> %u (fifo=0x%x irq=0x%x)\n",
+                umi_log("mic: SWR PDM bank switch %u -> %u (fifo=0x%x irq=0x%x bias=0x%x micb=0x%x ch1=0x%x)\n",
                         b_before, b_after,
                         umi_rd32(g_tx_swrm, SWRM_CMD_FIFO_STATUS),
-                        umi_rd32(g_tx_swrm, SWRM_INTERRUPT_STATUS));
+                        umi_rd32(g_tx_swrm, SWRM_INTERRUPT_STATUS),
+                        swr_read(g_wcd_dev_num, WCD_ANA_BIAS),
+                        swr_read(g_wcd_dev_num, WCD_ANA_MICB1),
+                        swr_read(g_wcd_dev_num, WCD_ANA_TX_CH1));
             }
         }
     }

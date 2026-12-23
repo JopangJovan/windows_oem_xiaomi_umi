@@ -1,0 +1,23 @@
+FROM umi-woa-dev:latest
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    meson ninja-build python3-mako python3-yaml python3-packaging \
+    glslang-tools bison flex pkg-config cmake curl xz-utils git ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
+# Install official llvm-mingw (ucrt, Linux aarch64) providing aarch64-w64-mingw32-clang/clang++
+RUN curl -sL "https://github.com/mstorsjo/llvm-mingw/releases/download/20261215/llvm-mingw-20261215-ucrt-ubuntu-22.04-aarch64.tar.xz" \
+    | tar -xJ -C /opt && mv /opt/llvm-mingw-* /opt/llvm-mingw
+
+ENV PATH="/opt/llvm-mingw/bin:${PATH}"
+
+RUN apt-get update && apt-get install -y --no-install-recommends make python3-pip \
+    && rm -rf /var/lib/apt/lists/* \
+    && pip3 install --no-cache-dir "meson>=1.7.0"
+
+# Build glslang >= 12.2 (needed by Mesa 27 Turnip BVH shader compilation)
+RUN git clone --depth 1 --branch 13.1.1 https://github.com/KhronosGroup/glslang.git /tmp/glslang \
+    && cmake -S /tmp/glslang -B /tmp/glslang/build -G Ninja \
+       -DCMAKE_BUILD_TYPE=Release -DENABLE_OPT=OFF -DBUILD_TESTING=OFF -DCMAKE_INSTALL_PREFIX=/usr/local \
+    && ninja -C /tmp/glslang/build install \
+    && rm -rf /tmp/glslang
