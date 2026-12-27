@@ -114,8 +114,8 @@ typedef struct _TOUCH_CTX {
     USHORT    SlotX[MAX_CONTACTS];
     USHORT    SlotY[MAX_CONTACTS];
     ULONG     ActiveMask;
-    HANDLE    HapticsHandle;
-    ULONGLONG LastHapticTick100ns;
+    ULONG     DownLogs;      /* first positions written to the log, to check the edges */
+    ULONG     Suspect;       /* an event may have been lost: a finger could be stuck */
 } TOUCH_CTX, *PTOUCH_CTX;
 
 WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(TOUCH_CTX, GetTouchCtx)
@@ -184,7 +184,8 @@ static BOOLEAN GpioRead(PTOUCH_CTX c, ULONG pin)
 }
 
 /* Open-drain bitbang I2C on GPIO 36 (SDA) / GPIO 37 (SCL) */
-static __inline void I2cDelay(void) { KeStallExecutionProcessor(5); }
+static ULONG g_I2cDelayUs = 5; /* 5 us during setup, 2 us (about 150 kHz, the panel allows 400) while reading touches */
+static __inline void I2cDelay(void) { KeStallExecutionProcessor(g_I2cDelayUs); }
 static __inline void SdaHi(PTOUCH_CTX c) { GpioSetInPullUp(c, GPIO_SDA); }
 static __inline void SdaLo(PTOUCH_CTX c) { GpioSetOut(c, GPIO_SDA, FALSE); }
 static __inline void SclHi(PTOUCH_CTX c)
@@ -301,38 +302,6 @@ static VOID EvtVhfGetFeature(PVOID VhfClientContext, VHFOPERATIONHANDLE VhfOpera
     VhfAsyncOperationComplete(VhfOperationHandle, st);
 }
 
-static void UmiTouchHapticTap(PTOUCH_CTX c)
-{
-    ULONGLONG now = KeQueryInterruptTime();
-    if (now - c->LastHapticTick100ns < 550000ULL) return; /* 55ms debounce */
-    c->LastHapticTick100ns = now;
-
-    if (!c->HapticsHandle) {
-        UNICODE_STRING path;
-        OBJECT_ATTRIBUTES oa;
-        IO_STATUS_BLOCK iosb;
-        RtlInitUnicodeString(&path, L"\\DosDevices\\UmiHaptics");
-        InitializeObjectAttributes(&oa, &path, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
-        if (!NT_SUCCESS(ZwCreateFile(&c->HapticsHandle, GENERIC_READ | GENERIC_WRITE | SYNCHRONIZE,
-                                     &oa, &iosb, NULL, FILE_ATTRIBUTE_NORMAL,
-                                     FILE_SHARE_READ | FILE_SHARE_WRITE, FILE_OPEN,
-                                     FILE_SYNCHRONOUS_IO_NONALERT, NULL, 0))) {
-            c->HapticsHandle = NULL;
-            return;
-        }
-    }
-
-    struct { ULONG DurationMs; ULONG Strength; } req = { 12u, 0x78u }; /* Crisp 7.5ms boosted SRAM Wave 1 */
-    IO_STATUS_BLOCK iosb;
-    NTSTATUS st = ZwDeviceIoControlFile(c->HapticsHandle, NULL, NULL, NULL, &iosb,
-                                        0x00222000u /* IOCTL_UMI_HAPTICS_BUZZ */,
-                                        &req, sizeof(req), NULL, 0);
-    if (!NT_SUCCESS(st)) {
-        ZwClose(c->HapticsHandle);
-        c->HapticsHandle = NULL;
-    }
-}
-
 static void FtsSubmitReport(PTOUCH_CTX c, UCHAR id, BOOLEAN down, USHORT x, USHORT y,
                             USHORT scanTime, UCHAR contactCount)
 {
@@ -406,6 +375,37 @@ static void EnableVddBoostVreg(void)
     if (spmiObs)  MmUnmapIoSpace(spmiObs, 0x10000u);
     if (spmiOwn)  MmUnmapIoSpace(spmiOwn, 0x1000u);
     if (spmiCore) MmUnmapIoSpace(spmiCore, 0x2000u);
+}
+
+/* The panel firmware ignores or delays touches in "grip" zones: type 0 = corners, 1 = edges, 2 = dead zone, each with 4 rectangles
+   (Xiaomi's fts.c: fts_set_grip_rect, command C0 0C; C1 12 reads one back). Android sets them for its own gestures. Windows needs the
+   edges (swipe from the edge, taskbar, corners), so all of them are set to an empty rectangle. Kept in RAM only, so repeat after a panel reset. */
+static void FtsClearGripZones(PTOUCH_CTX c, BOOLEAN log)
+{
+    const UCHAR mode[4] = { 0xC0, 0x08, 0x00, 0x00 }; /* no game mode, direction 0 */
+    NTSTATUS st = FtsXfer(c, mode, 4, NULL, 0);
+    SleepMs(20);
+    if (log) TouchLog("GRIP mode st=%08x\n", st);
+    for (UCHAR type = 0; type < 3u; type++) {
+        for (UCHAR pos = 0; pos < 4u; pos++) {
+            const UCHAR get[4] = { 0xC1, 0x12, type, pos };
+            UCHAR set[12] = { 0xC0, 0x0C, type, pos }, a[8] = {0}, b[8] = {0};
+            NTSTATUS s1 = FtsXfer(c, get, 4, a, 8), s2 = STATUS_SUCCESS;
+            ULONG tries = 0, left = 0;
+            for (ULONG i = 0; i < 8u; i++) left |= a[i];
+            /* the panel drops a command that comes too soon after the previous one: check it and repeat */
+            while (left && tries < 8u) {
+                tries++;
+                s2 = FtsXfer(c, set, 12, NULL, 0);
+                SleepMs(20);
+                if (!NT_SUCCESS(FtsXfer(c, get, 4, b, 8))) continue;
+                left = 0;
+                for (ULONG i = 0; i < 8u; i++) left |= b[i];
+            }
+            if (log || left) TouchLog("GRIP type=%u pos=%u st=%08x/%08x before %02x %02x %02x %02x %02x %02x %02x %02x tries=%u %s\n", type, pos, s1, s2,
+                     a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7], tries, left ? "STILL ON" : "off");
+        }
+    }
 }
 
 static void FtsInitAndLog(PTOUCH_CTX c)
@@ -497,6 +497,8 @@ static void FtsInitAndLog(PTOUCH_CTX c)
     TouchLog("CMDS: s1=%08x s2=%08x s3=%08x s4=%08x s5=%08x s6=%08x irq=%u\n",
              s1, s2, s3, s4, s5, s6, GpioRead(c, GPIO_IRQ) ? 1u : 0u);
 
+    FtsClearGripZones(c, TRUE);
+
     /* Read live MS_RAW / MS_FILTER / MS_BASELINE frame samples */
     if (msRawAddr != 0 && msRawAddr != 0xFFFFu) {
         UCHAR rawCmd[3] = { 0xA6, (UCHAR)(msRawAddr >> 8), (UCHAR)(msRawAddr & 0xFF) };
@@ -570,17 +572,44 @@ static void FtsInitAndLog(PTOUCH_CTX c)
 static void PollThread(PVOID ctx)
 {
     PTOUCH_CTX c = (PTOUCH_CTX)ctx;
+    /* The bus is driven by the CPU, so this thread must get its turn while a game uses all cores (apps run at 8-15).
+       At the default priority 8 touch stopped responding in Minecraft. It only needs a fraction of each 8 ms. */
+    KeSetPriorityThread(KeGetCurrentThread(), LOW_REALTIME_PRIORITY + 4);
+    g_I2cDelayUs = 5;
     FtsInitAndLog(c);
 
     UCHAR fifoCmd = 0x86u;
     UCHAR ev[8];
     LARGE_INTEGER wait8ms;
     wait8ms.QuadPart = -80000LL; /* 8ms = 125Hz */
-    ULONG idleWithActive = 0;
+    ULONGLONG lastEvent = KeQueryInterruptTime();
+    ULONG errRun = 0;
+    ULONGLONG lastReport = 0, lastRead = 0, rateStart = 0;
+    ULONG rateN = 0;
+    g_I2cDelayUs = 2;
+    /* Stay on the small cores: the bus code waits actively and must not hold up the core that draws the screen. */
+    KeSetSystemAffinityThread((KAFFINITY)0x0E);
+    /* While a finger is down look at the panel's interrupt line every 2 ms with a precise timer (normal waits are 8-16 ms, uneven). */
+    PEX_TIMER fast = ExAllocateTimer(NULL, NULL, EX_TIMER_HIGH_RESOLUTION);
 
     while (InterlockedCompareExchange(&c->Running, 1, 1)) {
-        if (KeWaitForSingleObject(&c->StopEvent, Executive, KernelMode, FALSE, &wait8ms) == STATUS_SUCCESS)
+        if (fast && c->ActiveMask != 0) {
+            PVOID w[2] = { &c->StopEvent, fast };
+            ExSetTimer(fast, -20000LL, 0, NULL);
+            if (KeWaitForMultipleObjects(2, w, WaitAny, Executive, KernelMode, FALSE, NULL, NULL) == STATUS_WAIT_0)
+                break;
+            /* line is low = the panel has something; read every 8 ms anyway in case the line is missed */
+            if (GpioRead(c, GPIO_IRQ) && KeQueryInterruptTime() - lastRead < 80000ULL) continue;
+        } else if (fast) {
+            /* No finger: look at the line every 4 ms, so that a quick swipe is seen while it is still at the edge. Read anyway every 16 ms. */
+            PVOID w[2] = { &c->StopEvent, fast };
+            ExSetTimer(fast, -40000LL, 0, NULL);
+            if (KeWaitForMultipleObjects(2, w, WaitAny, Executive, KernelMode, FALSE, NULL, NULL) == STATUS_WAIT_0)
+                break;
+            if (GpioRead(c, GPIO_IRQ) && KeQueryInterruptTime() - lastRead < 160000ULL) continue;
+        } else if (KeWaitForSingleObject(&c->StopEvent, Executive, KernelMode, FALSE, &wait8ms) == STATUS_SUCCESS)
             break;
+        lastRead = KeQueryInterruptTime();
 
         c->Polls++;
         ULONG liftedMask = 0;
@@ -590,13 +619,17 @@ static void PollThread(PVOID ctx)
             NTSTATUS st = FtsXfer(c, &fifoCmd, 1, ev, 8);
             if (!NT_SUCCESS(st)) {
                 c->BusErrors++;
+                c->Suspect = 1;
                 I2cBusRecover(c);
+                if (++errRun == 3u && g_I2cDelayUs == 2u) { g_I2cDelayUs = 5; TouchLog("bus errors: back to the slow bus speed\n"); }
                 break;
             }
+            errRun = 0;
             if (ev[0] == 0x00u) break;
+            if (ev[0] == 0xF3u) { c->Suspect = 1; if (c->LogEvents < 400u) { c->LogEvents++; TouchLog("PANEL ERROR %02x %02x %02x %02x\n", ev[1], ev[2], ev[3], ev[4]); } }
 
             c->Events++;
-            idleWithActive = 0;
+            lastEvent = KeQueryInterruptTime();
             if (c->LogEvents < 40u) {
                 c->LogEvents++;
                 TouchLog("EV[%u] p=%u irq=%u: %02x %02x %02x %02x %02x %02x %02x %02x\n",
@@ -613,23 +646,25 @@ static void PollThread(PVOID ctx)
                 }
                 const UCHAR cmdSenseOn[3] = { 0xA0, 0x00, 0x01 };
                 FtsXfer(c, cmdSenseOn, 3, NULL, 0);
+                FtsClearGripZones(c, FALSE);
                 continue;
             }
 
             UCHAR id = (ev[1] >> 4) & 0x0Fu;
             if (id < MAX_CONTACTS) {
                 if (ev[0] == 0x13u || ev[0] == 0x23u) {
+                    BOOLEAN first = (c->ActiveMask & (1u << id)) == 0;
                     USHORT x = (USHORT)(ev[2] | ((ev[3] & 0x0Fu) << 8));
                     USHORT y = (USHORT)((ev[3] >> 4) | (ev[4] << 4));
-                    if (x <= MAX_X && y <= MAX_Y) {
-                        if (ev[0] == 0x13u && (c->ActiveMask & (1u << id)) == 0u) {
-                            UmiTouchHapticTap(c);
-                        }
+                    if (x > MAX_X) x = MAX_X; /* a touch on the very edge: keep it */
+                    if (y > MAX_Y) y = MAX_Y;
+                    {
                         c->SlotX[id] = x;
                         c->SlotY[id] = y;
                         c->ActiveMask |= (1u << id);
                         liftedMask &= ~(1u << id);
                         dirty = TRUE;
+                        if (first && c->DownLogs < 300u) { c->DownLogs++; TouchLog("DOWN id=%u x=%u y=%u\n", id, x, y); }
                     }
                 } else if (ev[0] == 0x33u) {
                     c->ActiveMask &= ~(1u << id);
@@ -640,17 +675,23 @@ static void PollThread(PVOID ctx)
             if ((ev[7] & 0x1Fu) == 0) break;
         }
 
-        /* Ghost-finger watchdog: if IRQ is idle (high) for 1.5s with stuck ActiveMask, release cleanly */
+        /* The panel is silent while a finger is held still, so silence alone must NOT release it (it used to after 180 polls, which cancelled holds).
+           Release only if an event may have been lost and nothing came for 1.5 s, or as a last resort after 60 s of silence. */
         if (!dirty && c->ActiveMask != 0 && GpioRead(c, GPIO_IRQ)) {
-            if (++idleWithActive >= 180u) {
+            ULONGLONG quiet = KeQueryInterruptTime() - lastEvent;
+            if ((c->Suspect && quiet > 15000000ULL) || quiet > 600000000ULL) {
+                TouchLog("RELEASE mask=%x quiet=%u ms suspect=%u\n", c->ActiveMask, (ULONG)(quiet / 10000ULL), c->Suspect);
                 liftedMask = c->ActiveMask;
                 c->ActiveMask = 0;
                 dirty = TRUE;
-                idleWithActive = 0;
             }
-        } else if (c->ActiveMask == 0) {
-            idleWithActive = 0;
         }
+        if (c->ActiveMask == 0) c->Suspect = 0;
+
+        /* A finger that is held still: tell Windows now and then that it is still down. Not more often: repeating
+           old positions while the finger moves makes scrolling stutter. */
+        if (!dirty && c->ActiveMask != 0 && KeQueryInterruptTime() - lastReport > 500000ULL) dirty = TRUE;
+        if (dirty) lastReport = KeQueryInterruptTime();
 
         /* Emit atomic Windows 11 HID Multi-Touch Hybrid Mode frame */
         if (dirty) {
@@ -673,15 +714,18 @@ static void PollThread(PVOID ctx)
             }
         }
 
+        /* reports per second while dragging, for checking smoothness */
+        if (dirty) {
+            ULONGLONG now = KeQueryInterruptTime();
+            if (now - rateStart > 20000000ULL) { rateStart = now; rateN = 0; }
+            else if (++rateN && now - rateStart > 10000000ULL) { TouchLog("RATE %u frames/s\n", (ULONG)(rateN * 10000000ULL / (now - rateStart))); rateStart = now; rateN = 0; }
+        }
         if ((c->Polls % 625u) == 0u) {
             TouchLog("STAT polls=%u events=%u reports=%u busErr=%u irq=%u\n",
                      c->Polls, c->Events, c->Reports, c->BusErrors, GpioRead(c, GPIO_IRQ) ? 1u : 0u);
         }
     }
-    if (c->HapticsHandle) {
-        ZwClose(c->HapticsHandle);
-        c->HapticsHandle = NULL;
-    }
+    if (fast) ExDeleteTimer(fast, TRUE, FALSE, NULL);
     PsTerminateSystemThread(STATUS_SUCCESS);
 }
 
