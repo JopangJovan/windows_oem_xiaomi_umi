@@ -64,11 +64,16 @@
 #define RSC_IRQ_STATUS      (RSC_TCS_BASE + 0x04u)
 #define RSC_IRQ_CLEAR       (RSC_TCS_BASE + 0x08u)
 #define RSC_TCS(n)          (RSC_TCS_BASE + 672u * (n))
+/* DRV2 slot for our LCX/LMX votes. QualcommPEP owns AMC 0-2 (and IRQ37) and keeps 3-6 for sleep/wake sets;
+ * slot 7 is unused, so votes here never raise its completion interrupt. */
+#define UMI_TCS             7u
 #define TCS_WAIT_FOR_DONE   0x10u
 #define TCS_CONTROL         0x14u
 #define TCS_STATUS          0x18u
 #define TCS_ENABLED         0x1Cu
 #define TCS_COMMAND(c)      (0x30u + 20u * (c))
+#define TCS_CMD_STATUS(c)   (TCS_COMMAND(c) + 12u)
+#define TCS_CMD_COMPLETED   (1u << 16)
 #define TCS_ACTIVE_MODE     (1u << 16)
 #define TCS_TRIGGER         (1u << 24)
 #define MSGID_WRITE_WAITED  (8u | (1u << 8) | (1u << 16))
@@ -399,30 +404,37 @@ static BOOLEAN rpmh_rails(u32 level)
         if (pos < 0 || !addrs[r]) return FALSE;
         vals[r] = (u32)pos;
     }
-    if (umi_rd32(g_rsc, RSC_TCS(0) + TCS_STATUS) == 0) return FALSE;
-    umi_wr32(g_rsc, RSC_IRQ_CLEAR, 1u);
+    /* umi-audio and umi-sensors share this slot: wait until it is idle with no commands enabled. */
+    BOOLEAN vacant = FALSE;
+    for (u32 i = 0; i < 2000 && !vacant; i++) {
+        vacant = (umi_rd32(g_rsc, RSC_TCS(UMI_TCS) + TCS_STATUS) & 1u) && !umi_rd32(g_rsc, RSC_TCS(UMI_TCS) + TCS_ENABLED);
+        if (!vacant) umi_spin_us(50);
+    }
+    if (!vacant) return FALSE;
+    umi_wr32(g_rsc, RSC_IRQ_CLEAR, 1u << UMI_TCS);
     for (u32 r = 0; r < 2; r++) {
-        umi_wr32(g_rsc, RSC_TCS(0) + TCS_COMMAND(r), MSGID_WRITE_WAITED);
-        umi_wr32(g_rsc, RSC_TCS(0) + TCS_COMMAND(r) + 4, addrs[r]);
-        umi_wr32(g_rsc, RSC_TCS(0) + TCS_COMMAND(r) + 8, vals[r]);
+        umi_wr32(g_rsc, RSC_TCS(UMI_TCS) + TCS_COMMAND(r), MSGID_WRITE_WAITED);
+        umi_wr32(g_rsc, RSC_TCS(UMI_TCS) + TCS_COMMAND(r) + 4, addrs[r]);
+        umi_wr32(g_rsc, RSC_TCS(UMI_TCS) + TCS_COMMAND(r) + 8, vals[r]);
     }
-    umi_wr32(g_rsc, RSC_TCS(0) + TCS_WAIT_FOR_DONE, 3u);
-    umi_wr32(g_rsc, RSC_TCS(0) + TCS_ENABLED, 3u);
+    umi_wr32(g_rsc, RSC_TCS(UMI_TCS) + TCS_WAIT_FOR_DONE, 3u);
+    umi_wr32(g_rsc, RSC_TCS(UMI_TCS) + TCS_ENABLED, 3u);
     umi_dsb();
-    u32 ctrl = umi_rd32(g_rsc, RSC_TCS(0) + TCS_CONTROL);
-    umi_wr32(g_rsc, RSC_TCS(0) + TCS_CONTROL, ctrl & ~TCS_TRIGGER);
-    umi_wr32(g_rsc, RSC_TCS(0) + TCS_CONTROL, (ctrl & ~TCS_TRIGGER) | TCS_ACTIVE_MODE);
-    umi_wr32(g_rsc, RSC_TCS(0) + TCS_CONTROL, (ctrl & ~TCS_TRIGGER) | TCS_ACTIVE_MODE | TCS_TRIGGER);
+    u32 ctrl = umi_rd32(g_rsc, RSC_TCS(UMI_TCS) + TCS_CONTROL) & ~(TCS_TRIGGER | TCS_ACTIVE_MODE);
+    umi_wr32(g_rsc, RSC_TCS(UMI_TCS) + TCS_CONTROL, ctrl);
+    umi_wr32(g_rsc, RSC_TCS(UMI_TCS) + TCS_CONTROL, ctrl | TCS_ACTIVE_MODE);
+    umi_wr32(g_rsc, RSC_TCS(UMI_TCS) + TCS_CONTROL, ctrl | TCS_ACTIVE_MODE | TCS_TRIGGER);
     u32 done = 0;
-    for (u32 i = 0; i < 2000; i++) {
-        done = umi_rd32(g_rsc, RSC_IRQ_STATUS) & 1u;
-        if (done) break;
-        umi_spin_us(50);
+    for (u32 i = 0; i < 2000 && !done; i++) {
+        done = ((umi_rd32(g_rsc, RSC_TCS(UMI_TCS) + TCS_CMD_STATUS(0)) &
+                 umi_rd32(g_rsc, RSC_TCS(UMI_TCS) + TCS_CMD_STATUS(1))) & TCS_CMD_COMPLETED) != 0;
+        if (!done) umi_spin_us(50);
     }
-    umi_wr32(g_rsc, RSC_IRQ_CLEAR, 1u);
-    umi_wr32(g_rsc, RSC_TCS(0) + TCS_CONTROL, umi_rd32(g_rsc, RSC_TCS(0) + TCS_CONTROL) & ~(TCS_TRIGGER | TCS_ACTIVE_MODE));
-    umi_wr32(g_rsc, RSC_TCS(0) + TCS_ENABLED, 0);
-    umi_log("slpi: rpmh rails level=%u done=%u\n", level, done);
+    umi_wr32(g_rsc, RSC_TCS(UMI_TCS) + TCS_CONTROL, ctrl);
+    umi_wr32(g_rsc, RSC_IRQ_CLEAR, 1u << UMI_TCS);
+    umi_wr32(g_rsc, RSC_TCS(UMI_TCS) + TCS_WAIT_FOR_DONE, 0);
+    umi_wr32(g_rsc, RSC_TCS(UMI_TCS) + TCS_ENABLED, 0);
+    umi_log("slpi: rpmh rails tcs=%u level=%u done=%u\n", UMI_TCS, level, done);
     return done != 0;
 }
 

@@ -4,6 +4,7 @@
  */
 #pragma once
 #include <ntddk.h>
+#include "umi_spmi_lock.h"
 typedef struct {
  PUCHAR core,owners,observer;
  USHORT pon,gpio;
@@ -38,18 +39,22 @@ static NTSTATUS ButtonInitialize(UMI_BUTTON_BUS*b){
  if(version<0x50000000||version>=0x70000000||!channels||channels>512)return STATUS_NOT_SUPPORTED;
  b->pon=ButtonFind(b,8,channels);b->gpio=ButtonFind(b,0xc5,channels);b->volumeUpValid=FALSE;
  if(b->pon==UMI_NO_APID)return STATUS_DEVICE_NOT_READY;
- UCHAR mode,enable,subtype;
+ UCHAR mode=0,enable=0,subtype=0;if(!SpmiLockTake())return STATUS_IO_TIMEOUT;
  if(NT_SUCCESS(ButtonRead(b,b->gpio,0xc140,&mode))&&
     NT_SUCCESS(ButtonRead(b,b->gpio,0xc146,&enable))&&
     NT_SUCCESS(ButtonRead(b,b->gpio,0xc105,&subtype))){
   ULONG direction=mode&3;
   b->volumeUpValid=subtype>=0x10&&subtype<=0x13&&(enable&0x80)&&(direction==0||direction==2);
  }
+ SpmiLockGive();
  return b->volumeUpValid?STATUS_SUCCESS:STATUS_DEVICE_CONFIGURATION_ERROR;
 }
 /* Bit0 power, bit1 volume-up, bit2 volume-down. Failures are not releases. */
 static NTSTATUS ButtonSample(UMI_BUTTON_BUS*b,UCHAR*mask){
- UCHAR pon,gpio;NTSTATUS s=ButtonRead(b,b->pon,0x0810,&pon);if(!NT_SUCCESS(s))return s;
- s=ButtonRead(b,b->gpio,0xc110,&gpio);if(!NT_SUCCESS(s))return s;
+ UCHAR pon=0,gpio=0;if(!SpmiLockTake())return STATUS_IO_TIMEOUT;
+ NTSTATUS s=ButtonRead(b,b->pon,0x0810,&pon);if(NT_SUCCESS(s))s=ButtonRead(b,b->gpio,0xc110,&gpio);
+ SpmiLockGive();if(!NT_SUCCESS(s))return s;
+ /* GPIO status has only bit 0; PON bits 6/7 are never set while running: anything else is not a button status. */
+ if((gpio&0xfe)||(pon&0xc0))return STATUS_DATA_ERROR;
  *mask=(pon&1)|((gpio&1)?0:2)|((pon&2)?4:0);return STATUS_SUCCESS;
 }

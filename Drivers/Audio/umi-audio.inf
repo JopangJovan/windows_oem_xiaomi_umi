@@ -3,7 +3,7 @@ Signature="$WINDOWS NT$"
 Class=MEDIA
 ClassGUID={4d36e96c-e325-11ce-bfc1-08002be10318}
 Provider=%Mfg%
-DriverVer=11/21/2026,0.1.0.2
+DriverVer=12/27/2026,0.1.0.3
 CatalogFile=umi-audio.cat
 PnpLockdown=1
 

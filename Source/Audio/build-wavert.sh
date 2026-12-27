@@ -26,7 +26,7 @@ COMMON=(
   -I "$sdk/Include/10.0.26100.0/shared"
 )
 
-for f in umi_adsp umi_cs35l41 umi_sound; do
+for f in umi_adsp umi_cs35l41 umi_sound umi_mic; do
   clang "${COMMON[@]}" -c "$out/$f.c" -o "$out/$f.obj"
 done
 
@@ -37,7 +37,7 @@ clang++ "${COMMON[@]}" -fno-exceptions -fno-rtti -fno-threadsafe-statics \
 lld-link /driver /subsystem:native,10.00 /osversion:10.0 /version:10.0 \
   /dynamicbase /nxcompat /tsaware:no /machine:arm64 /entry:DriverEntry /nodefaultlib \
   /out:"$pkg/umi-audio.sys" \
-  "$out/umi_wavert.obj" "$out/umi_adsp.obj" "$out/umi_cs35l41.obj" "$out/umi_sound.obj" \
+  "$out/umi_wavert.obj" "$out/umi_adsp.obj" "$out/umi_cs35l41.obj" "$out/umi_sound.obj" "$out/umi_mic.obj" \
   "$wdk/Lib/10.0.26100.0/km/ARM64/portcls.lib" \
   "$wdk/Lib/10.0.26100.0/km/ARM64/stdunk.lib" \
   "$wdk/Lib/10.0.26100.0/km/ARM64/ksguid.lib" \

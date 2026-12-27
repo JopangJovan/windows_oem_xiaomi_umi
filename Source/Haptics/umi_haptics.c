@@ -9,12 +9,16 @@
  * Interfaces:
  *   - VHF HID Top-Level Collection 1: Usage Page 0x0E Simple Haptics Controller
  *   - VHF HID Top-Level Collection 2: Usage Page 0x20 Environmental: Temperature Sensor
+ *   - Windows Hardware Notification vibrator (HwNClx): Windows.Devices.Haptics.VibrationDevice, same interface as Qualcomm qchwnhaptics
  *   - Symbolic link \\.\UmiHaptics with IOCTL_UMI_HAPTICS_BUZZ & IOCTL_UMI_HAPTICS_INFO
  */
 
 #include <ntddk.h>
 #include <wdf.h>
 #include <vhf.h>
+#include <initguid.h>
+#include <hwn.h>
+#include <hwnclx.h>
 #include <stdarg.h>
 
 #define UMI_HAP_TAG             'paHU'
@@ -770,25 +774,8 @@ static BOOLEAN Aw8697PlayRtpClick(ULONG strength)
     return TRUE;
 }
 
-static BOOLEAN Aw8697Buzz(ULONG durationMs, ULONG strength)
+static void ContStartLocked(ULONG strength)
 {
-    if (!g_TlmmSouth || g_ChipId == 0) return FALSE;
-
-    /* Crisp factory RAM wave 8 (8.3ms single 172Hz X-axis tick) if aw8697_haptic.bin loaded */
-    if (durationMs < 35u) {
-        if (g_FwRamLoaded) {
-            return Aw8697PlayRam(8u, 0x80u);
-        }
-        return Aw8697PlayRtpClick(strength > 0u ? (strength * 0x78u) / 120u : 0x78u);
-    }
-
-    if (durationMs < 8) durationMs = 8;
-    if (durationMs > 2000) durationMs = 2000;
-    if (strength == 0) strength = 50;
-    if (strength > 127) strength = 127;
-
-    ExAcquireFastMutex(&g_I2cLock);
-
     /* 1. Enter CONT mode, bypass boost, active */
     AwWriteBits(AW8697_REG_SYSCTRL, (UCHAR)(~(3u << 2)), (UCHAR)(2u << 2));
     AwWriteBits(AW8697_REG_SYSCTRL, (UCHAR)(~(1u << 1)), 0u);
@@ -818,8 +805,10 @@ static BOOLEAN Aw8697Buzz(ULONG durationMs, ULONG strength)
 
     /* 6. GO = 1 */
     AwWriteReg(AW8697_REG_GO, 0x01u);
-    SleepMs(durationMs);
+}
 
+static void ContStopLocked(void)
+{
     /* 7. Stop + wait for idle + standby */
     AwWriteReg(AW8697_REG_GO, 0x00u);
     for (ULONG i = 0; i < 15; i++) {
@@ -828,6 +817,52 @@ static BOOLEAN Aw8697Buzz(ULONG durationMs, ULONG strength)
         SleepMs(2);
     }
     AwWriteBits(AW8697_REG_SYSCTRL, (UCHAR)(~1u), 1u);
+}
+
+/* Long vibration exactly as Xiaomi's kernel does it for umi (FF_CONSTANT -> RAM_LOOP mode): factory wave 11 (vib_effect_id_boundary + 1)
+   repeated for ever from the chip's memory, boost bypassed, gain 0x80 = 1.0. Needs aw8697_haptic.bin; FALSE = use the CONT mode instead. */
+static BOOLEAN LoopStartLocked(ULONG drive)
+{
+    if (!g_FwRamLoaded) return FALSE;
+    ULONG gain = (drive * 0x80u) / 80u; /* drive 20..80 from the Windows intensity */
+    if (gain > 0x80u) gain = 0x80u;
+    AwWriteReg(AW8697_REG_GO, 0x00u);
+    AwWriteReg(AW8697_REG_WAVSEQ1, 11u);
+    AwWriteReg(AW8697_REG_WAVSEQ2, 0u);
+    AwWriteReg(AW8697_REG_WAVLOOP1, 0xF0u);  /* first wave: endless */
+    AwWriteReg(AW8697_REG_DATDBG, (UCHAR)gain);
+    AwWriteReg(AW8697_REG_SYSCTRL, 0x40u);   /* 12 kHz, RAM mode, active, boost bypass */
+    AwWriteReg(AW8697_REG_GO, 0x01u);
+    return TRUE;
+}
+
+static volatile LONG g_HwnPlaying = 0; /* a vibration from Windows is running: touch taps must not cut it off */
+
+static BOOLEAN Aw8697Buzz(ULONG durationMs, ULONG strength)
+{
+    if (!g_TlmmSouth || g_ChipId == 0) return FALSE;
+    if (g_HwnPlaying) return TRUE;
+
+    /* Crisp factory RAM wave 8 (8.3ms single 172Hz X-axis tick) if aw8697_haptic.bin loaded */
+    if (durationMs < 35u) {
+        if (g_FwRamLoaded) {
+            /* Factory wave 6: 16.6 ms at full amplitude, 2.3x the energy of wave 8 (8.3 ms). Level 0x1E..0x80 like Xiaomi's kernel. */
+            ULONG g = (strength == 0u || strength >= 120u) ? 0x80u : (strength * 0x80u) / 120u;
+            return Aw8697PlayRam(6u, (UCHAR)(g < 0x1Eu ? 0x1Eu : g));
+        }
+        return Aw8697PlayRtpClick(strength > 0u ? (strength * 0x78u) / 120u : 0x78u);
+    }
+
+    if (durationMs < 8) durationMs = 8;
+    if (durationMs > 2000) durationMs = 2000;
+    if (strength == 0) strength = 50;
+    if (strength > 127) strength = 127;
+
+    ExAcquireFastMutex(&g_I2cLock);
+
+    ContStartLocked(strength);
+    SleepMs(durationMs);
+    ContStopLocked();
 
     LONG cnt = InterlockedIncrement(&g_BuzzCount);
     ExReleaseFastMutex(&g_I2cLock);
@@ -935,12 +970,67 @@ static VOID EvtVhfWriteReport(PVOID Ctx, VHFOPERATIONHANDLE Op, PVOID Unused, PH
     }
 }
 
+/* ---- Vibration requested by Windows (HwNClx) ---- */
+
+typedef struct _HWN_PLAY { ULONG OnMs, OffMs, Cycles, Drive; } HWN_PLAY;
+static KSPIN_LOCK    g_HwnLock;
+static HWN_PLAY      g_HwnReq;
+static HWN_SETTINGS  g_HwnState;
+static volatile LONG g_HwnSeq = 0;
+static LONG          g_HwnDone = 0;
+#define HWN_MAX_ON_MS 10000u /* nothing keeps the motor running longer than this */
+
+/* Waits until the time is over or a newer request/stop arrives (TRUE). */
+static BOOLEAN HwnWait(ULONG ms, LONG seq)
+{
+    ULONGLONG end = KeQueryInterruptTime() + (ULONGLONG)ms * 10000ULL;
+    for (;;) {
+        if (g_StopThread || g_HwnSeq != seq) return TRUE;
+        ULONGLONG now = KeQueryInterruptTime();
+        if (now >= end) return FALSE;
+        LARGE_INTEGER t; t.QuadPart = -(LONGLONG)(end - now);
+        KeWaitForSingleObject(&g_WakeEvent, Executive, KernelMode, FALSE, &t);
+    }
+}
+
+static void HwnPlayPending(void)
+{
+    while (!g_StopThread && g_HwnDone != g_HwnSeq) {
+        HWN_PLAY p; KIRQL irql;
+        KeAcquireSpinLock(&g_HwnLock, &irql);
+        p = g_HwnReq; g_HwnDone = g_HwnSeq;
+        LONG seq = g_HwnDone;
+        KeReleaseSpinLock(&g_HwnLock, irql);
+        if (p.OnMs == 0 || g_ChipId == 0 || !g_TlmmSouth) continue;
+        InterlockedExchange(&g_HwnPlaying, 1);
+        ULONG total = 0;
+        for (ULONG i = 0; i < p.Cycles && total < HWN_MAX_ON_MS; i++) {
+            BOOLEAN cut = FALSE;
+            if (p.OnMs < 35u) { /* too short for the motor to swing up in continuous mode */
+                ULONG g = (p.Drive * 0x80u) / 80u;
+                Aw8697PlayRam(6u, (UCHAR)(g < 0x1Eu ? 0x1Eu : (g > 0x80u ? 0x80u : g)));
+                cut = HwnWait(p.OnMs < 17u ? 17u : p.OnMs, seq);
+            } else {
+                ExAcquireFastMutex(&g_I2cLock); if (!LoopStartLocked(p.Drive)) ContStartLocked(p.Drive); ExReleaseFastMutex(&g_I2cLock);
+                cut = HwnWait(p.OnMs, seq);
+                ExAcquireFastMutex(&g_I2cLock); ContStopLocked(); ExReleaseFastMutex(&g_I2cLock);
+            }
+            total += p.OnMs;
+            if (cut || (i + 1 < p.Cycles && p.OffMs && HwnWait(p.OffMs, seq))) break;
+        }
+        InterlockedExchange(&g_HwnPlaying, 0);
+        InterlockedIncrement(&g_BuzzCount);
+    }
+}
+
 /* ---- Background Thread: Temp Polling + Async HID Haptics ---- */
 
 static VOID PollWorkerThread(PVOID Context)
 {
     UNREFERENCED_PARAMETER(Context);
     ULONG tick = 0;
+    KeSetPriorityThread(KeGetCurrentThread(), LOW_REALTIME_PRIORITY);
+    KeSetSystemAffinityThread((KAFFINITY)0x0E); /* small cores: the bus code waits actively */
 
     /* Startup confirmation pulse if AW8697 probed */
     if (g_ChipId != 0) {
@@ -954,6 +1044,8 @@ static VOID PollWorkerThread(PVOID Context)
         KeWaitForSingleObject(&g_WakeEvent, Executive, KernelMode, FALSE, &timeout);
         if (g_StopThread) break;
 
+        HwnPlayPending();
+        if (g_StopThread) break;
         LONG buzzMs = InterlockedExchange(&g_PendingBuzzMs, 0);
         if (buzzMs > 0) {
             ULONG str = (ULONG)InterlockedCompareExchange(&g_PendingStrength, 50, 50);
@@ -1010,7 +1102,14 @@ static VOID EvtIoDeviceControl(WDFQUEUE Queue, WDFREQUEST Request, size_t OutLen
         UMI_BUZZ_REQ *req = NULL;
         if (InLen >= sizeof(UMI_BUZZ_REQ) &&
             NT_SUCCESS(WdfRequestRetrieveInputBuffer(Request, sizeof(UMI_BUZZ_REQ), (PVOID *)&req, NULL))) {
-            st = Aw8697Buzz(req->DurationMs, req->Strength) ? STATUS_SUCCESS : STATUS_DEVICE_NOT_READY;
+            /* Played by the worker thread: the touch driver asks for a tap before it reports the finger, and one tap costs about 4 ms on the bit-banged bus. */
+            if (g_ChipId == 0) st = STATUS_DEVICE_NOT_READY;
+            else {
+                InterlockedExchange(&g_PendingStrength, (LONG)(req->Strength > 127u ? 127u : req->Strength));
+                InterlockedExchange(&g_PendingBuzzMs, (LONG)(req->DurationMs == 0u ? 1u : (req->DurationMs > 2000u ? 2000u : req->DurationMs)));
+                KeSetEvent(&g_WakeEvent, IO_NO_INCREMENT, FALSE);
+                st = STATUS_SUCCESS;
+            }
         } else {
             st = STATUS_BUFFER_TOO_SMALL;
         }
@@ -1033,9 +1132,9 @@ static VOID EvtIoDeviceControl(WDFQUEUE Queue, WDFREQUEST Request, size_t OutLen
     WdfRequestCompleteWithInformation(Request, st, info);
 }
 
-static NTSTATUS EvtPrepareHardware(WDFDEVICE Device, WDFCMRESLIST Raw, WDFCMRESLIST Trans)
+static NTSTATUS HWN_EXPORT HwnInitialize(WDFDEVICE Device, PVOID Context, WDFCMRESLIST Raw, WDFCMRESLIST Trans)
 {
-    UNREFERENCED_PARAMETER(Raw); UNREFERENCED_PARAMETER(Trans);
+    UNREFERENCED_PARAMETER(Context); UNREFERENCED_PARAMETER(Raw); UNREFERENCED_PARAMETER(Trans);
     PHYSICAL_ADDRESS pa;
 
     pa.QuadPart = (LONGLONG)TLMM_SOUTH_PHYS;
@@ -1080,9 +1179,9 @@ static NTSTATUS EvtPrepareHardware(WDFDEVICE Device, WDFCMRESLIST Raw, WDFCMRESL
     return STATUS_SUCCESS;
 }
 
-static NTSTATUS EvtReleaseHardware(WDFDEVICE Device, WDFCMRESLIST Trans)
+static NTSTATUS HWN_EXPORT HwnUninitialize(WDFDEVICE Device, PVOID Context)
 {
-    UNREFERENCED_PARAMETER(Device); UNREFERENCED_PARAMETER(Trans);
+    UNREFERENCED_PARAMETER(Device); UNREFERENCED_PARAMETER(Context);
     g_StopThread = TRUE;
     KeSetEvent(&g_WakeEvent, IO_NO_INCREMENT, FALSE);
     if (g_PollThread) {
@@ -1102,38 +1201,167 @@ static NTSTATUS EvtReleaseHardware(WDFDEVICE Device, WDFCMRESLIST Trans)
     return STATUS_SUCCESS;
 }
 
+static NTSTATUS HWN_EXPORT HwnQueryInfo(PVOID Context, PCLIENT_DEVICE_INFORMATION Info)
+{
+    UNREFERENCED_PARAMETER(Context);
+    Info->Version = HWN_DEVICE_INFORMATION_VERSION;
+    Info->Size = sizeof(*Info);
+    Info->TotalHwNs = 1;
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS HWN_EXPORT HwnStart(PVOID Context) { UNREFERENCED_PARAMETER(Context); return STATUS_SUCCESS; }
+
+static NTSTATUS HWN_EXPORT HwnStop(PVOID Context)
+{
+    KIRQL irql;
+    UNREFERENCED_PARAMETER(Context);
+    KeAcquireSpinLock(&g_HwnLock, &irql);
+    RtlZeroMemory(&g_HwnReq, sizeof(g_HwnReq)); g_HwnSeq++;
+    KeReleaseSpinLock(&g_HwnLock, irql);
+    KeSetEvent(&g_WakeEvent, IO_NO_INCREMENT, FALSE);
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS HWN_EXPORT HwnSetState(PVOID Context, PVOID Buffer, ULONG Length, PULONG Written)
+{
+    UNREFERENCED_PARAMETER(Context);
+    *Written = 0;
+    if (!Buffer || Length < HWN_HEADER_SIZE + HWN_SETTINGS_SIZE) return STATUS_INVALID_PARAMETER;
+    PHWN_HEADER h = (PHWN_HEADER)Buffer;
+    if (h->HwNRequests == 0 || h->HwNRequests > (Length - HWN_HEADER_SIZE) / HWN_SETTINGS_SIZE) return STATUS_INVALID_PARAMETER;
+    for (ULONG i = 0; i < h->HwNRequests; i++) {
+        HWN_SETTINGS n = h->HwNSettingsInfo[i];
+        if (n.HwNId != 0 || (ULONG)n.OffOnBlink >= HWN_TOTAL_STATES) return STATUS_INVALID_PARAMETER;
+        ULONG level = n.HwNSettings[HWN_INTENSITY], period = n.HwNSettings[HWN_PERIOD], duty = n.HwNSettings[HWN_DUTY_CYCLE], count = n.HwNSettings[HWN_CYCLE_COUNT];
+        HWN_PLAY p = { 0, 0, 0, 0 };
+        if (level == 0 || level > 100u) level = 100u;
+        p.Drive = 20u + (level * 60u) / 100u; /* 20..80 of 127 */
+        if (n.OffOnBlink == HWN_ON) {
+            p.OnMs = HWN_MAX_ON_MS; p.Cycles = 1;
+        } else if (n.OffOnBlink == HWN_BLINK) {
+            if (period > 60000u) period = 60000u;
+            if (duty == 0 || duty > 100u) duty = 100u;
+            p.OnMs = (period * duty) / 100u; p.OffMs = period - p.OnMs;
+            if (p.OnMs > HWN_MAX_ON_MS) p.OnMs = HWN_MAX_ON_MS;
+            p.Cycles = count ? (count > 1000u ? 1000u : count) : 1u;
+        }
+        KIRQL irql;
+        KeAcquireSpinLock(&g_HwnLock, &irql);
+        g_HwnReq = p; g_HwnState = n; g_HwnState.HwNType = HWN_VIBRATOR;
+        LONG seq = ++g_HwnSeq;
+        KeReleaseSpinLock(&g_HwnLock, irql);
+        KeSetEvent(&g_WakeEvent, IO_NO_INCREMENT, FALSE);
+        if (seq <= 40) HapLog("hwn: #%d state=%u level=%u period=%u duty=%u count=%u\n", seq, (ULONG)n.OffOnBlink, n.HwNSettings[HWN_INTENSITY], n.HwNSettings[HWN_PERIOD], n.HwNSettings[HWN_DUTY_CYCLE], n.HwNSettings[HWN_CYCLE_COUNT]);
+    }
+    *Written = Length;
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS HWN_EXPORT HwnGetState(PVOID Context, PVOID Out, ULONG OutLength, PVOID In, ULONG InLength, PULONG Read)
+{
+    UNREFERENCED_PARAMETER(Context); UNREFERENCED_PARAMETER(In); UNREFERENCED_PARAMETER(InLength);
+    *Read = 0;
+    if (!Out || OutLength < HWN_HEADER_SIZE + HWN_SETTINGS_SIZE) return STATUS_BUFFER_TOO_SMALL;
+    PHWN_HEADER h = (PHWN_HEADER)Out;
+    HWN_SETTINGS n; KIRQL irql;
+    KeAcquireSpinLock(&g_HwnLock, &irql);
+    n = g_HwnState;
+    KeReleaseSpinLock(&g_HwnLock, irql);
+    n.HwNSettings[HWN_CYCLE_GRANULARITY] = 1u;
+    n.HwNSettings[HWN_CURRENT_MTE_RESERVED] = HWN_CURRENT_MTE_NOT_SUPPORTED;
+    h->HwNPayloadSize = (ULONG)(HWN_HEADER_SIZE + HWN_SETTINGS_SIZE);
+    h->HwNPayloadVersion = 1;
+    h->HwNRequests = 1;
+    h->HwNSettingsInfo[0] = n;
+    *Read = h->HwNPayloadSize;
+    return STATUS_SUCCESS;
+}
+
+/* \\.\UmiHaptics (used by the touch driver) has its own control device: the class extension owns the queue of the vibrator device. */
+static WDFDEVICE g_Control = NULL;
+
+static void CreateControlDevice(WDFDRIVER Driver)
+{
+    DECLARE_CONST_UNICODE_STRING(name, L"\\Device\\UmiHapticsCtl");
+    DECLARE_CONST_UNICODE_STRING(link, L"\\DosDevices\\UmiHaptics");
+    DECLARE_CONST_UNICODE_STRING(sddl, L"D:P(A;;GA;;;SY)(A;;GA;;;BA)");
+    if (g_Control) return;
+    PWDFDEVICE_INIT init = WdfControlDeviceInitAllocate(Driver, &sddl);
+    if (!init) return;
+    WDFDEVICE dev = NULL;
+    WDF_IO_QUEUE_CONFIG q;
+    NTSTATUS st = WdfDeviceInitAssignName(init, &name);
+    if (NT_SUCCESS(st)) st = WdfDeviceCreate(&init, WDF_NO_OBJECT_ATTRIBUTES, &dev);
+    if (!NT_SUCCESS(st)) { if (init) WdfDeviceInitFree(init); HapLog("control device failed 0x%x\n", (ULONG)st); return; }
+    WDF_IO_QUEUE_CONFIG_INIT_DEFAULT_QUEUE(&q, WdfIoQueueDispatchSequential);
+    q.EvtIoDeviceControl = EvtIoDeviceControl;
+    st = WdfDeviceCreateSymbolicLink(dev, &link);
+    if (NT_SUCCESS(st)) st = WdfIoQueueCreate(dev, &q, WDF_NO_OBJECT_ATTRIBUTES, NULL);
+    if (!NT_SUCCESS(st)) { WdfObjectDelete(dev); HapLog("control device failed 0x%x\n", (ULONG)st); return; }
+    WdfControlFinishInitializing(dev);
+    g_Control = dev;
+}
+
+static VOID EvtDeviceCleanup(WDFOBJECT Device)
+{
+    UNREFERENCED_PARAMETER(Device);
+    if (g_Control) { WdfObjectDelete(g_Control); g_Control = NULL; } /* otherwise the driver could not unload */
+}
+
 static NTSTATUS EvtDeviceAdd(WDFDRIVER Driver, PWDFDEVICE_INIT DeviceInit)
 {
-    UNREFERENCED_PARAMETER(Driver);
-    WDF_PNPPOWER_EVENT_CALLBACKS pnp;
-    WDF_PNPPOWER_EVENT_CALLBACKS_INIT(&pnp);
-    pnp.EvtDevicePrepareHardware = EvtPrepareHardware;
-    pnp.EvtDeviceReleaseHardware = EvtReleaseHardware;
-    WdfDeviceInitSetPnpPowerEventCallbacks(DeviceInit, &pnp);
-
-    WdfDeviceInitSetExclusive(DeviceInit, FALSE);
+    WDF_OBJECT_ATTRIBUTES attr;
     WDFDEVICE device;
-    NTSTATUS st = WdfDeviceCreate(&DeviceInit, WDF_NO_OBJECT_ATTRIBUTES, &device);
+    NTSTATUS st = HwNProcessAddDevicePreDeviceCreate(Driver, DeviceInit, &attr);
+    if (!NT_SUCCESS(st)) { HapLog("hwn: pre-create 0x%x\n", (ULONG)st); return st; }
+    st = WdfDeviceCreate(&DeviceInit, &attr, &device);
+    if (!NT_SUCCESS(st)) { HapLog("hwn: create 0x%x\n", (ULONG)st); return st; }
+    st = HwNProcessAddDevicePostDeviceCreate(Driver, device, (LPGUID)&HWN_DEVINTERFACE_VIBRATOR);
+    HapLog("hwn: vibrator registered 0x%x\n", (ULONG)st);
     if (!NT_SUCCESS(st)) return st;
-
-    DECLARE_CONST_UNICODE_STRING(symLink, L"\\DosDevices\\UmiHaptics");
-    (void)WdfDeviceCreateSymbolicLink(device, &symLink);
-
-    WDF_IO_QUEUE_CONFIG qcfg;
-    WDF_IO_QUEUE_CONFIG_INIT_DEFAULT_QUEUE(&qcfg, WdfIoQueueDispatchSequential);
-    qcfg.EvtIoDeviceControl = EvtIoDeviceControl;
-    (void)WdfIoQueueCreate(device, &qcfg, WDF_NO_OBJECT_ATTRIBUTES, NULL);
+    WDF_OBJECT_ATTRIBUTES_INIT(&attr);
+    attr.ParentObject = device;
+    attr.EvtCleanupCallback = EvtDeviceCleanup;
+    WDFOBJECT watcher;
+    (void)WdfObjectCreate(&attr, &watcher);
+    CreateControlDevice(Driver);
     return STATUS_SUCCESS;
+}
+
+static VOID EvtDriverUnload(WDFDRIVER Driver)
+{
+    (void)HwNUnregisterClient(Driver);
 }
 
 NTSTATUS DriverEntry(PDRIVER_OBJECT DriverObject, PUNICODE_STRING RegistryPath)
 {
     ExInitializeFastMutex(&g_I2cLock);
+    KeInitializeSpinLock(&g_HwnLock);
     KeInitializeEvent(&g_WakeEvent, SynchronizationEvent, FALSE);
     HapLogInit();
     HapLog("umi-haptics: DriverEntry\n");
 
     WDF_DRIVER_CONFIG cfg;
+    WDFDRIVER driver;
     WDF_DRIVER_CONFIG_INIT(&cfg, EvtDeviceAdd);
-    return WdfDriverCreate(DriverObject, RegistryPath, WDF_NO_OBJECT_ATTRIBUTES, &cfg, WDF_NO_HANDLE);
+    cfg.EvtDriverUnload = EvtDriverUnload;
+    NTSTATUS st = WdfDriverCreate(DriverObject, RegistryPath, WDF_NO_OBJECT_ATTRIBUTES, &cfg, &driver);
+    if (!NT_SUCCESS(st)) return st;
+
+    HWN_CLIENT_REGISTRATION_PACKET reg;
+    RtlZeroMemory(&reg, sizeof(reg));
+    reg.Version = HWN_CLIENT_VERSION;
+    reg.Size = sizeof(reg);
+    reg.DeviceContextSize = sizeof(ULONG_PTR);
+    reg.ClientInitializeDevice = HwnInitialize;
+    reg.ClientUnInitializeDevice = HwnUninitialize;
+    reg.ClientQueryDeviceInformation = HwnQueryInfo;
+    reg.ClientStartDevice = HwnStart;
+    reg.ClientStopDevice = HwnStop;
+    reg.ClientSetHwNState = HwnSetState;
+    reg.ClientGetHwNState = HwnGetState;
+    st = HwNRegisterClient(driver, &reg, RegistryPath);
+    HapLog("hwn: register 0x%x\n", (ULONG)st);
+    return st;
 }

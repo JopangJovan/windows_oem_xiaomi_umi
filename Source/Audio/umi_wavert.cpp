@@ -103,6 +103,26 @@ extern "C" u8 *umi_load_fw(const char *name, u32 *out_size)
     return buf;
 }
 
+#ifdef UMI_PLAY_DUMP
+extern "C" void umi_save_raw(const void *p, u32 n) /* p == NULL: the next piece is added to the file */
+{
+    static BOOLEAN add = FALSE;
+    if (!p) { add = TRUE; return; }
+    UNICODE_STRING path;
+    RtlInitUnicodeString(&path, L"\\SystemRoot\\Temp\\umi-play.raw");
+    OBJECT_ATTRIBUTES oa;
+    InitializeObjectAttributes(&oa, &path, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
+    HANDLE fh = NULL;
+    IO_STATUS_BLOCK iosb;
+    if (NT_SUCCESS(ZwCreateFile(&fh, FILE_APPEND_DATA | SYNCHRONIZE, &oa, &iosb, NULL, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ,
+                                add ? FILE_OPEN_IF : FILE_OVERWRITE_IF, FILE_SYNCHRONOUS_IO_NONALERT, NULL, 0))) {
+        ZwWriteFile(fh, NULL, NULL, NULL, &iosb, (PVOID)p, n, NULL, NULL);
+        ZwClose(fh);
+    }
+    add = FALSE;
+}
+#endif
+
 extern "C" void umi_free_fw(u8 *buf)
 {
     if (buf) ExFreePoolWithTag(buf, UMI_TAG);
@@ -158,6 +178,7 @@ public:
         MmBuildMdlForNonPagedPool(mdl);
         m_buf = buf;
         m_buf_size = sz;
+        if (!m_capture) umi_sound_reset_position();
         *AudioBufferMdl = mdl;
         *ActualSize = sz;
         *OffsetFromFirstPage = 0;
@@ -209,6 +230,7 @@ public:
         } else if (State != KSSTATE_RUN && m_state == KSSTATE_RUN) {
             if (m_capture) umi_mic_stop_capture(); else umi_sound_stop_playback();
         }
+        if (State == KSSTATE_STOP && !m_capture) umi_sound_reset_position();
         m_state = State;
         return STATUS_SUCCESS;
     }

@@ -15,6 +15,8 @@
 
 #define LPI_TLMM_PHYS       0x033C0000ULL
 #define LPI_TLMM_SIZE       0x00010000u
+#define VA_MACRO_PHYS       0x03370000ULL
+#define VA_MACRO_SIZE       0x00001000u
 #define TX_MACRO_PHYS       0x03220000ULL
 #define TX_MACRO_SIZE       0x00001000u
 #define TX_SWRM_PHYS        0x03230000ULL
@@ -60,16 +62,28 @@
 #define TX0_PATH_CFG0               0x0404u
 #define TX0_VOL_CTL                 0x040Cu
 #define TX0_PATH_SEC2               0x0418u
+#define TX0_PATH_SEC7               0x042Cu
 
 /* WCD9380 registers (over TX SoundWire slave, WCD938X_BASE_ADDRESS = 0x3000) */
 #define WCD_ANA_BIAS                0x3001u
 #define WCD_ANA_TX_CH1              0x300Eu
 #define WCD_ANA_TX_CH2              0x300Fu
+#define WCD_ANA_TX_CH3              0x3010u
+#define WCD_ANA_TX_CH4              0x3011u
 #define WCD_ANA_MICB1_DSP_EN        0x3012u
 #define WCD_ANA_MICB1               0x3022u
+#define WCD_ANA_MICB4               0x3026u
 #define WCD_BIAS_VBG_FINE_ADJ       0x3029u
 #define WCD_MICB1_TEST_CTL_1        0x306Bu
 #define WCD_MICB1_TEST_CTL_2        0x306Cu
+#define WCD_MICB4_TEST_CTL_1        0x3074u
+#define WCD_MICB4_TEST_CTL_2        0x3075u
+#define WCD_TX_1_2_SAR1_ERR         0x3086u
+#define WCD_TX_3_4_TEST_BLK_EN2     0x308Fu
+#define WCD_SLEEP_CTL               0x3103u
+#define WCD_TX_NEW_AMIC_MUX_CFG     0x3127u
+#define WCD_LDORXTX_CONFIG          0x312Au
+#define WCD_LDORXTX_INT_STATUS      0x3145u
 #define WCD_DIG_CHIP_ID0            0x3401u
 #define WCD_DIG_CHIP_ID1            0x3402u
 #define WCD_DIG_CHIP_ID2            0x3403u
@@ -78,11 +92,15 @@
 #define WCD_DIG_ANA_CLK_CTL         0x3408u
 #define WCD_DIG_DIG_CLK_CTL         0x3409u
 #define WCD_DIG_TX_ANA_MODE_0_1     0x3410u
+#define WCD_DIG_TX_ANA_MODE_2_3     0x3411u
 #define WCD_DIG_ANA_TX_CLK_CTL      0x3417u
 #define WCD_DIG_CDC_REQ_CTL         0x3457u
+#define WCD_DIG_CDC_AMIC_CTL        0x345Au
 #define WCD_DIG_TX_REQ_FB_CTL_0     0x34D0u
 #define WCD_DIG_TX_REQ_FB_CTL_1     0x34D1u
 #define WCD_DIG_TX_REQ_FB_CTL_2     0x34D2u
+#define WCD_DIG_TX_REQ_FB_CTL_3     0x34D3u
+#define WCD_DIG_TX_REQ_FB_CTL_4     0x34D4u
 
 /* APR services & opcodes */
 #define APR_SVC_AFE                 4u
@@ -191,6 +209,12 @@ static u8 swr_read(u8 dev, u16 reg)
     return (u8)(umi_rd32(g_tx_swrm, SWRM_CMD_FIFO_RD_FIFO) & 0xFFu);
 }
 
+static void swr_update(u8 dev, u16 reg, u8 mask, u8 val)
+{
+    u8 cur = swr_read(dev, reg);
+    swr_write(dev, reg, (u8)((cur & ~mask) | (val & mask)));
+}
+
 static BOOLEAN mic_vote_clocks(void)
 {
     #pragma pack(push, 1)
@@ -258,18 +282,34 @@ static void mic_init_hw(void)
         umi_log("mic: LPI TLMM SWR TX pins configured\n");
     }
 
-    /* Map TX_MACRO and enable MCLK + FS + SWR clocks */
+    /* Run Bolero qcom,fs-gen-sequence on VA_MACRO (0x03370000): 0x00|=1, 0x04|=1, 0x80|=2! */
+    volatile u8 *va_macro = (volatile u8 *)umi_map_io(VA_MACRO_PHYS, VA_MACRO_SIZE, FALSE);
+    if (va_macro) {
+        umi_wr32(va_macro, 0x0000u, umi_rd32(va_macro, 0x0000u) | 0x01u);
+        umi_wr32(va_macro, 0x0004u, umi_rd32(va_macro, 0x0004u) | 0x01u);
+        umi_wr32(va_macro, 0x0080u, umi_rd32(va_macro, 0x0080u) | 0x02u);
+        umi_log("mic: VA_MACRO fs-gen (0x00=0x%x 0x04=0x%x 0x80=0x%x)\n",
+                umi_rd32(va_macro, 0x0000u), umi_rd32(va_macro, 0x0004u), umi_rd32(va_macro, 0x0080u));
+        umi_unmap_io((void *)va_macro, VA_MACRO_SIZE);
+    }
+
+    /* Map TX_MACRO and enable MCLK + FS + SWR clocks (exact tx-macro.c sequence) */
     g_tx_macro = (volatile u8 *)umi_map_io(TX_MACRO_PHYS, TX_MACRO_SIZE, FALSE);
     if (g_tx_macro) {
-        umi_wr32(g_tx_macro, TX_TOP_CSR_FREQ_MCLK, 0x01u);
+        umi_wr32(g_tx_macro, TX_TOP_CSR_FREQ_MCLK, 0x01u); /* tx-macro.c:2578 ALWAYS sets bit 0 = 1! */
         umi_wr32(g_tx_macro, TX_MCLK_CONTROL, 0x01u);
         umi_wr32(g_tx_macro, TX_FS_CNT_CONTROL, 0x01u);
-        umi_wr32(g_tx_macro, TX_TOP_CSR_TOP_CFG0, 0x02u); /* kona fs-gen-sequence */
-        umi_wr32(g_tx_macro, TX_SWR_CONTROL, 0x01u);
-        umi_wr32(g_tx_macro, TX_TOP_CSR_SWR_CTRL, 0x01u);
+        umi_wr32(g_tx_macro, TX_TOP_CSR_TOP_CFG0, 0x00u);  /* default 0x00 (fs-gen-sequence is VA_MACRO!) */
+        umi_wr32(g_tx_macro, TX_SWR_CONTROL, 0x03u);       /* reset SWR + enable clk */
+        umi_spin_us(100);
+        umi_wr32(g_tx_macro, TX_SWR_CONTROL, 0x01u);       /* release SWR reset, keep clk ON */
+        umi_wr32(g_tx_macro, TX_TOP_CSR_SWR_CTRL, 0x0Au);  /* tx-macro.c:3066 sets 0x0A! */
+        umi_wr32(g_tx_macro, TX0_PATH_SEC7, 0x0Au);        /* tx_macro_reg_init[] sets 0x0A! */
         umi_sleep_ms(5);
-        umi_log("mic: TX_MACRO enabled (mclk=0x%x swr=0x%x)\n",
-                umi_rd32(g_tx_macro, TX_MCLK_CONTROL), umi_rd32(g_tx_macro, TX_TOP_CSR_SWR_CTRL));
+        umi_log("mic: TX_MACRO enabled (mclk=0x%x freq=0x%x swr=0x%x)\n",
+                umi_rd32(g_tx_macro, TX_MCLK_CONTROL),
+                umi_rd32(g_tx_macro, TX_TOP_CSR_FREQ_MCLK),
+                umi_rd32(g_tx_macro, TX_TOP_CSR_SWR_CTRL));
     }
 
     /* Map TX_SWR_MASTER and initialize SoundWire bus */
@@ -314,48 +354,97 @@ static void mic_init_hw(void)
                 u8 c3 = swr_read(g_wcd_dev_num, WCD_DIG_CHIP_ID3);
                 umi_log("mic: WCD9380 dev=%u chip_id=%02x %02x %02x %02x\n", g_wcd_dev_num, c0, c1, c2, c3);
 
-                /* Full WCD9380 io_init + MICBIAS1 + AMIC1 -> ADC1 (+18dB) power-up from wcd938x.c */
-                swr_write(g_wcd_dev_num, WCD_BIAS_VBG_FINE_ADJ, 0x80u);
-                swr_write(g_wcd_dev_num, WCD_ANA_BIAS, 0xC0u); /* Master bandgap ON + precharge */
+                /* Exact wcd938x_init_reg() from wcd938x.c:220-275: wake from SLEEP_CTL + enable LDORXTX + ANA_BIAS! */
+                swr_update(g_wcd_dev_num, WCD_SLEEP_CTL, 0x0Eu, 0x0Eu);
+                swr_update(g_wcd_dev_num, WCD_SLEEP_CTL, 0x80u, 0x80u);
+                umi_sleep_ms(2);
+                swr_update(g_wcd_dev_num, WCD_SLEEP_CTL, 0x40u, 0x40u);
+                umi_sleep_ms(2);
+                swr_update(g_wcd_dev_num, WCD_LDORXTX_CONFIG, 0x10u, 0x00u); /* Enable internal RX/TX LDO! */
+                swr_update(g_wcd_dev_num, WCD_BIAS_VBG_FINE_ADJ, 0xF0u, 0x80u);
+                swr_update(g_wcd_dev_num, WCD_ANA_BIAS, 0x80u, 0x80u);       /* Master bandgap ON */
+                swr_update(g_wcd_dev_num, WCD_ANA_BIAS, 0x40u, 0x40u);       /* Precharge ON */
                 umi_sleep_ms(12);
-                swr_write(g_wcd_dev_num, WCD_ANA_BIAS, 0x80u); /* Release precharge */
+                swr_update(g_wcd_dev_num, WCD_ANA_BIAS, 0x40u, 0x00u);       /* Release precharge */
                 swr_write(g_wcd_dev_num, WCD_DIG_TX_REQ_FB_CTL_0, 0x55u);
                 swr_write(g_wcd_dev_num, WCD_DIG_TX_REQ_FB_CTL_1, 0x44u);
                 swr_write(g_wcd_dev_num, WCD_DIG_TX_REQ_FB_CTL_2, 0x11u);
-                swr_write(g_wcd_dev_num, WCD_MICB1_TEST_CTL_1, 0xE0u);
+                swr_write(g_wcd_dev_num, WCD_DIG_TX_REQ_FB_CTL_3, 0x00u);
+                swr_write(g_wcd_dev_num, WCD_DIG_TX_REQ_FB_CTL_4, 0x00u);
+                swr_update(g_wcd_dev_num, WCD_MICB1_TEST_CTL_1, 0xE0u, 0xE0u);
+                swr_update(g_wcd_dev_num, WCD_MICB4_TEST_CTL_1, 0xE0u, 0xE0u);
+                swr_update(g_wcd_dev_num, WCD_TX_3_4_TEST_BLK_EN2, 0x01u, 0x00u);
 
-                swr_write(g_wcd_dev_num, WCD_DIG_SWR_TX_CLK_RATE, 0x11u); /* 4.8 MHz both banks */
-                swr_write(g_wcd_dev_num, WCD_DIG_DIG_CLK_CTL, 0xFFu);     /* Enable TX digital clks */
-                swr_write(g_wcd_dev_num, WCD_DIG_ANA_CLK_CTL, 0x18u);     /* Enable ANA MCLK + TX */
-                swr_write(g_wcd_dev_num, WCD_DIG_ANA_TX_CLK_CTL, 0x01u);  /* Enable ANA TX clk gate! */
-                swr_write(g_wcd_dev_num, WCD_MICB1_TEST_CTL_2, 0x01u);
-                swr_write(g_wcd_dev_num, WCD_ANA_MICB1, 0x50u);           /* Enable MICBIAS1 (1.8V) */
-                swr_write(g_wcd_dev_num, WCD_DIG_CDC_REQ_CTL, 0x02u);     /* ADC1 REQ enable! */
-                swr_write(g_wcd_dev_num, WCD_ANA_TX_CH2, 0x40u);          /* TX ch0 pre-config */
-                swr_write(g_wcd_dev_num, WCD_ANA_TX_CH1, 0x8Cu);          /* Enable TX CH1 (AMIC1->ADC1 +18dB) */
-                swr_write(g_wcd_dev_num, WCD_DIG_TX_ANA_MODE_0_1, 0x03u); /* ADC_MODE_VAL_NORMAL (4.8 MHz) */
-                swr_write(g_wcd_dev_num, WCD_ANA_TX_CH2, 0x00u);          /* Release TX ch0 hold */
+                /* MICBIAS1 + MICBIAS4 + AMIC1->ADC1 & INP5->ADC4 power-up from wcd938x.c */
+                swr_write(g_wcd_dev_num, WCD_DIG_SWR_TX_CLK_RATE, 0x11u);    /* 4.8 MHz both banks */
+                swr_update(g_wcd_dev_num, WCD_DIG_ANA_CLK_CTL, 0x18u, 0x18u);/* Enable ANA MCLK + TX */
+                swr_update(g_wcd_dev_num, WCD_DIG_ANA_TX_CLK_CTL, 0x01u, 0x01u);
+                swr_update(g_wcd_dev_num, WCD_MICB1_TEST_CTL_2, 0x01u, 0x01u);
+                swr_update(g_wcd_dev_num, WCD_MICB4_TEST_CTL_2, 0x01u, 0x01u);
+                swr_update(g_wcd_dev_num, WCD_ANA_MICB1, 0x3Fu, 0x10u);      /* 1.8V VOUT */
+                swr_update(g_wcd_dev_num, WCD_ANA_MICB1, 0xC0u, 0x40u);      /* Enable MICBIAS1 */
+                swr_update(g_wcd_dev_num, WCD_ANA_MICB4, 0x3Fu, 0x10u);      /* 1.8V VOUT */
+                swr_update(g_wcd_dev_num, WCD_ANA_MICB4, 0xC0u, 0x40u);      /* Enable MICBIAS4 */
+                umi_sleep_ms(2);
+                swr_update(g_wcd_dev_num, WCD_TX_NEW_AMIC_MUX_CFG, 0x20u, 0x00u); /* ADC4 MUX = INP5 */
+                swr_update(g_wcd_dev_num, WCD_DIG_CDC_AMIC_CTL, 0x0Fu, 0x0Fu);/* Select AMIC (not DMIC) */
+                swr_update(g_wcd_dev_num, WCD_DIG_CDC_REQ_CTL, 0x03u, 0x02u);/* ADC REQ enable */
+                /* Enable ADC1 (ch0) */
+                swr_update(g_wcd_dev_num, WCD_ANA_TX_CH2, 0x40u, 0x40u);     /* TX ch0 hold=1 */
+                swr_update(g_wcd_dev_num, WCD_ANA_TX_CH1, 0x1Fu, 0x06u);     /* ADC1 Volume=6 (Android mixer_paths) */
+                swr_update(g_wcd_dev_num, WCD_DIG_TX_ANA_MODE_0_1, 0x0Fu, 0x03u); /* NORMAL */
+                swr_update(g_wcd_dev_num, WCD_DIG_DIG_CLK_CTL, 0x10u, 0x10u);/* ADC1 dig clk */
+                swr_update(g_wcd_dev_num, WCD_ANA_TX_CH2, 0x40u, 0x00u);     /* Release ch0 hold */
+                /* Enable ADC4 (ch3 = INP5 speaker-mic) */
+                swr_update(g_wcd_dev_num, WCD_ANA_TX_CH4, 0x20u, 0x20u);     /* TX ch3 hold=1 */
+                swr_update(g_wcd_dev_num, WCD_ANA_TX_CH4, 0x1Fu, 0x06u);     /* ADC4 Volume=6 (Android mixer_paths) */
+                swr_update(g_wcd_dev_num, WCD_DIG_TX_ANA_MODE_2_3, 0xF0u, 0x30u); /* NORMAL */
+                swr_update(g_wcd_dev_num, WCD_DIG_DIG_CLK_CTL, 0x80u, 0x80u);/* ADC4 dig clk */
+                swr_update(g_wcd_dev_num, WCD_ANA_TX_CH4, 0x20u, 0x00u);     /* Release ch3 hold */
 
-                /* Exact kona-port-config.h tx_frame_params_default[1] (Master Port 2 / Slave Port 0 = ADC1):
-                 *   { si=1, off1=1, off2=0, hstart=0xFF, hstop=0xFF, wd_len=0xFF, bp_mode=0xFF, bgp=0xFF, lane=0 }
-                 * CRITICAL: Do NOT write wd_len/hctrl/bp_mode — ADC1 is a 1-bit PDM stream to TX_MACRO DEC0!
+                /* Exact kona-port-config.h tx_frame_params_default:
+                 *   [1] Master Port 2 / Slave Port 0 (ADC1): { si=1, off1=1, off2=0, lane=0 }
+                 *   [2] Master Port 3 / Slave Port 1 (ADC4): { si=1, off1=0, off2=0, lane=1 }
                  */
                 u32 b_before = umi_rd32(g_tx_swrm, SWRM_MCP_STATUS) & 1u;
                 u32 bank = b_before ? 0u : 1u;
                 u16 base = (u16)(0x0120u + 0x10u * bank);
+                u16 base1 = (u16)(0x0220u + 0x10u * bank);
 
-                /* Slave Port 0 (DP1 = WCD9380 ADC1) data port registers */
-                swr_write(g_wcd_dev_num, (u16)(base + 0u), 0x01u); /* SWRS_DP_CHANNEL_ENABLE_BANK: ch 0 (ADC1) */
-                swr_write(g_wcd_dev_num, (u16)(base + 2u), 0x01u); /* SWRS_DP_SAMPLE_CONTROL_1_BANK: si = 1 */
-                swr_write(g_wcd_dev_num, (u16)(base + 4u), 0x01u); /* SWRS_DP_OFFSET_CONTROL_1_BANK: off1 = 1 */
-                swr_write(g_wcd_dev_num, (u16)(base + 5u), 0x00u); /* SWRS_DP_OFFSET_CONTROL_2_BANK: off2 = 0 */
-                swr_write(g_wcd_dev_num, (u16)(base + 8u), 0x00u); /* SWRS_DP_LANE_CONTROL_BANK: lane = 0 */
+                /* Slave Port 0 (DP1 = WCD9380 ADC1, ch 0) */
+                swr_write(g_wcd_dev_num, (u16)(base + 0u), 0x01u);
+                swr_write(g_wcd_dev_num, (u16)(base + 2u), 0x01u);
+                swr_write(g_wcd_dev_num, (u16)(base + 4u), 0x01u);
+                swr_write(g_wcd_dev_num, (u16)(base + 5u), 0x00u);
+                swr_write(g_wcd_dev_num, (u16)(base + 8u), 0x00u);
 
-                /* Master Port 2 (TX_SWRM ADC1) data port register: ch_en=1<<24 | off2=0<<16 | off1=1<<8 | si=1 */
+                /* Slave Port 1 (DP2 = WCD9380 ADC4, ch 1 = mask 0x02) */
+                swr_write(g_wcd_dev_num, (u16)(base1 + 0u), 0x02u);
+                swr_write(g_wcd_dev_num, (u16)(base1 + 2u), 0x01u);
+                swr_write(g_wcd_dev_num, (u16)(base1 + 4u), 0x00u);
+                swr_write(g_wcd_dev_num, (u16)(base1 + 5u), 0x00u);
+                swr_write(g_wcd_dev_num, (u16)(base1 + 8u), 0x01u);
+
+                /* Master Port 2 (ADC1) & Master Port 3 (ADC4) */
                 umi_wr32(g_tx_swrm, SWRM_DP_PORT_CTRL_BANK(2, bank), (0x01u << 24) | (0x01u << 8) | 0x01u);
+                umi_wr32(g_tx_swrm, SWRM_DP_PORT_CTRL_2_BANK(2, bank), 0x00u);
+                umi_wr32(g_tx_swrm, SWRM_DP_PORT_HCTRL_BANK(2, bank), 0xF0u);
 
-                /* Widen frame shape to ROW_50 (1) x COL_16 (7), ssp_period=1 (0<<16) and commit bank switch */
-                u32 fctrl = (1u << 3) | 7u;
+                umi_wr32(g_tx_swrm, SWRM_DP_PORT_CTRL_BANK(3, bank), (0x02u << 24) | (0x00u << 8) | 0x01u);
+                umi_wr32(g_tx_swrm, SWRM_DP_PORT_CTRL_2_BANK(3, bank), 0x01u);
+                umi_wr32(g_tx_swrm, SWRM_DP_PORT_HCTRL_BANK(3, bank), 0xF0u);
+
+                /* Broadcast HOST_CLK_DIV2_CTL (0xE0+0x10*bank) = 1 (swr-mstr-ctrl.c:1436) */
+                u8 bcast_div = 0x00u;
+                umi_wr32(g_tx_swrm, SWRM_CMD_FIFO_WR_CMD,
+                         swr_pack(&bcast_div, 0x01u, 0x0Fu, (u16)(0x00E0u + 0x10u * bank)));
+                umi_spin_us(400);
+
+                /* 2 ADCs @ 4.8 MHz = 9.6 MHz agg_clk -> bus_clk=9.6MHz (clk_div=0),
+                 * ssp_period = (9.6e6 * 2) / (50 * 16 * 4000) = 6 -> (6-1)<<16 = 5<<16!
+                 * Set WCD_DIG_SWR_TX_CLK_RATE = 0x00 (9.6 MHz) to match! */
+                swr_write(g_wcd_dev_num, WCD_DIG_SWR_TX_CLK_RATE, 0x00u);
+                u32 fctrl = (5u << 16) | (0u << 8) | (1u << 3) | 7u;
                 umi_wr32(g_tx_swrm, SWRM_MCP_FRAME_CTRL_BANK(bank), fctrl);
                 umi_wr32(g_tx_swrm, SWRM_INTERRUPT_CLEAR, 0xFFFFFFFFu);
                 u8 bcast_id = 0x0Fu;
@@ -363,13 +452,14 @@ static void mic_init_hw(void)
                          swr_pack(&bcast_id, (1u << 3) | 7u, 0x0Fu, (u16)(0x0060u + 0x10u * bank)));
                 umi_sleep_ms(15);
                 u32 b_after = umi_rd32(g_tx_swrm, SWRM_MCP_STATUS) & 1u;
-                umi_log("mic: SWR PDM bank switch %u -> %u (fifo=0x%x irq=0x%x bias=0x%x micb=0x%x ch1=0x%x)\n",
-                        b_before, b_after,
-                        umi_rd32(g_tx_swrm, SWRM_CMD_FIFO_STATUS),
+                umi_log("mic: SWR PDM bank %u->%u fctrl=0x%x irq=0x%x ldo_st=0x%x req=0x%x ch2=0x%x ch4=0x%x sar1=0x%x\n",
+                        b_before, b_after, umi_rd32(g_tx_swrm, SWRM_MCP_FRAME_CTRL_BANK(bank)),
                         umi_rd32(g_tx_swrm, SWRM_INTERRUPT_STATUS),
-                        swr_read(g_wcd_dev_num, WCD_ANA_BIAS),
-                        swr_read(g_wcd_dev_num, WCD_ANA_MICB1),
-                        swr_read(g_wcd_dev_num, WCD_ANA_TX_CH1));
+                        swr_read(g_wcd_dev_num, WCD_LDORXTX_INT_STATUS),
+                        swr_read(g_wcd_dev_num, WCD_DIG_CDC_REQ_CTL),
+                        swr_read(g_wcd_dev_num, WCD_ANA_TX_CH2),
+                        swr_read(g_wcd_dev_num, WCD_ANA_TX_CH4),
+                        swr_read(g_wcd_dev_num, WCD_TX_1_2_SAR1_ERR));
             }
         }
     }
@@ -377,23 +467,39 @@ static void mic_init_hw(void)
     /* Configure TX_MACRO DEC0 -> TX_CDC_DMA_TX_3 (SWR_MIC, UNMUTED!) */
     if (g_tx_macro) {
         umi_wr32(g_tx_macro, TX_ADC_MUX0_CFG1, 0x01u); /* SWR_MIC */
-        umi_wr32(g_tx_macro, TX_ADC_MUX0_CFG0, 0x01u); /* 0=ZERO, 1=ADC0/SWR_MIC0 (WCD9380 ADC1)! */
-        umi_wr32(g_tx_macro, TX0_PATH_CFG0, 0x10u);
-        umi_wr32(g_tx_macro, TX0_VOL_CTL, 0x12u);      /* +18 dB */
-        umi_wr32(g_tx_macro, TX0_PATH_CTL, 0x24u);     /* CLK EN (bit 5), UNMUTE (bit 4=0), 48kHz (4) */
+        umi_wr32(g_tx_macro, TX_ADC_MUX0_CFG0, 0x04u); /* Test ADC3 (WCD9380 ADC4 INP5 = speaker-mic) first! */
+        umi_wr32(g_tx_macro, TX0_PATH_CFG0, 0x50u);    /* CF_MIN_3DB_150HZ (2<<5) | HPF_EN (0x10) */
+        umi_wr32(g_tx_macro, TX0_VOL_CTL, 0x00u);      /* 0 dB (TX_DEC0 Volume=84) */
+        umi_wr32(g_tx_macro, TX0_PATH_CTL, 0x34u);     /* CLK EN (bit 5), MUTE (bit 4=1), 48kHz (4) */
+        if (g_wcd_dev_num) {
+            swr_write(g_wcd_dev_num, WCD_ANA_TX_CH2, 0x00u); /* bolero_clear_amic_tx_hold AFTER SWR+DEC0 on */
+        }
         umi_wr32(g_tx_macro, TX0_PATH_SEC2, 0x02u);    /* HPF gate toggle */
-        umi_sleep_ms(1);
+        umi_sleep_ms(5);
         umi_wr32(g_tx_macro, TX0_PATH_SEC2, 0x01u);    /* HPF release */
+        umi_sleep_ms(10);
+        umi_wr32(g_tx_macro, TX0_PATH_CTL, 0x24u);     /* UNMUTE (bit 4=0) */
     }
 
     g_mic_hw_ready = TRUE;
 }
 
-void umi_mic_on_read_done(u32 tok)
+static volatile u32  g_mic_rd_off[MIC_PERIODS] = { 0 };
+static volatile u32  g_mic_last_op = 0, g_mic_last_len = 0, g_mic_last_st = 0, g_mic_last_sz = 0, g_mic_last_off = 0;
+
+void umi_mic_on_read_done(u32 tok, u32 op, const u32 *pay, u32 len)
 {
     if (tok & READ_TOKEN) {
+        u32 p = tok & 31u;
+        u32 w0 = (pay && len >= 4u) ? pay[0] : 0u;
+        u32 w4 = (pay && len >= 20u) ? pay[4] : 0u;
+        u32 w5 = (pay && len >= 24u) ? pay[5] : 0u;
+        if (p < MIC_PERIODS && op == 0x00010DADu && w5 < 512u) {
+            g_mic_rd_off[p] = w5;
+        }
+        g_mic_last_op = op; g_mic_last_len = len; g_mic_last_st = w0; g_mic_last_sz = w4; g_mic_last_off = w5;
         InterlockedIncrement(&g_mic_read_done);
-        InterlockedOr(&g_mic_read_mask, (LONG)(1u << (tok & 31u)));
+        InterlockedOr(&g_mic_read_mask, (LONG)(1u << p));
     }
 }
 
@@ -518,14 +624,25 @@ static void CaptureThread(PVOID ctx)
     u32 log_frames = 0;
 
     for (u32 p = 0; p < MIC_PERIODS; p++) submit_read_period(p);
+    /* The DSP returns the blocks in the order they were queued. Take them in that order too: going 0..5 swapped blocks 5 and 0
+     * whenever both came back in one pass (the 2 ms sleep can last 15.6 ms), heard as crackling. */
+    LONG pending = 0;
+    u32 next_p = 0, stuck = 0;
 
     while (!InterlockedCompareExchange(&g_cap_stop, 0, 0)) {
         umi_adsp_pump();
-        LONG back = InterlockedExchange(&g_mic_read_mask, 0);
-        if (back) {
-            for (u32 p = 0; p < MIC_PERIODS; p++) {
-                if (!(back & (1 << p))) continue;
-                const s16 *src = (const s16 *)(g_mic_dma_va + 4096u * p);
+        pending |= InterlockedExchange(&g_mic_read_mask, 0);
+        if (pending && !(pending & (1 << next_p)) && ++stuck > 30u) { /* a block got lost: go on with the oldest one that is there */
+            while (!(pending & (1 << next_p))) next_p = (next_p + 1u) % MIC_PERIODS;
+            umi_log("mic: block lost, continuing at %u\n", next_p);
+        }
+        if (pending & (1 << next_p)) {
+            stuck = 0;
+            while (pending & (1 << next_p)) {
+                u32 p = next_p;
+                pending &= ~(1 << p);
+                next_p = (p + 1u) % MIC_PERIODS;
+                const s16 *src = (const s16 *)(g_mic_dma_va + 4096u * p + g_mic_rd_off[p]);
                 s32 peak = 0;
                 if (g_cap_cyclic && g_cap_cyclic_sz >= 4u) {
                     /* Expand 480 mono frames -> 480 stereo frames (1920 bytes) into WaveRT cyclic buffer */
@@ -542,7 +659,8 @@ static void CaptureThread(PVOID ctx)
                     InterlockedExchangeAdd64(&g_cap_pos, (LONG64)MIC_STEREO_BYTES);
                 }
                 if (log_frames < 5 || (log_frames % 100) == 0) {
-                    umi_log("mic: frame #%u peak=%d\n", log_frames, peak);
+                    umi_log("mic: frame #%u peak=%d (op=0x%x len=%u st=0x%x sz=%u off=%u)\n",
+                            log_frames, peak, g_mic_last_op, g_mic_last_len, g_mic_last_st, g_mic_last_sz, g_mic_last_off);
                 }
                 log_frames++;
                 if (!InterlockedCompareExchange(&g_cap_stop, 0, 0)) {

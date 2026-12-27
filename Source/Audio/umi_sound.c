@@ -150,7 +150,7 @@ static BOOLEAN asm_events(u8 svc, u16 port, u32 op, u32 tok, const u32 *pay, u32
         return TRUE;
     }
     if ((op == ASM_EVT_RD_DONE_V2 || op == APR_BASIC_RSP) && (tok & 0x40000000u)) {
-        umi_mic_on_read_done(tok);
+        umi_mic_on_read_done(tok, op, (const u32 *)pay, len);
         return TRUE;
     }
     return FALSE;
@@ -288,6 +288,27 @@ BOOLEAN umi_sound_open(void)
     return TRUE;
 }
 
+static volatile LONG64 g_read_qpc; /* time of the newest read from the Windows buffer */
+static struct { u32 reads, empty, doubles, low, max_gap_us; } g_stat;
+
+static u64 now_us(void)
+{
+    LARGE_INTEGER f, c = KeQueryPerformanceCounter(&f);
+    return (u64)c.QuadPart * 1000000ull / (u64)f.QuadPart;
+}
+
+#ifdef UMI_PLAY_DUMP
+static void dump_period(const u8 *src);
+#endif
+static void submit_period(u32 p)
+{
+    umi_dsb();
+    u32 wr[8] = { (u32)(g_dma_dsp_addr + 4096 * p), (u32)((g_dma_dsp_addr + 4096 * p) >> 32),
+                  g_map_handle, PERIOD_BYTES, p, 0, 0, 0 };
+    umi_adsp_apr(APR_SVC_ASM, STREAM_PORT, WRITE_TOKEN | p, ASM_CMD_WRITE_V2, wr, sizeof(wr), 0, NULL);
+}
+
+/* Moves one period out of the Windows buffer. The part that was read is cleared: if Windows is ever late, that gives a short gap and not a repeat of old sound. */
 static void fill_period_from_cyclic(u32 p, u32 *read_off)
 {
     u8 *dst = g_dma_va + 4096 * p;
@@ -298,21 +319,33 @@ static void fill_period_from_cyclic(u32 p, u32 *read_off)
         u32 first = g_cyclic_size - off;
         if (first >= PERIOD_BYTES) {
             RtlCopyMemory(dst, g_cyclic_buf + off, PERIOD_BYTES);
+            RtlZeroMemory(g_cyclic_buf + off, PERIOD_BYTES);
             off += PERIOD_BYTES;
             if (off >= g_cyclic_size) off = 0;
         } else {
             RtlCopyMemory(dst, g_cyclic_buf + off, first);
             RtlCopyMemory(dst + first, g_cyclic_buf, PERIOD_BYTES - first);
+            RtlZeroMemory(g_cyclic_buf + off, first);
+            RtlZeroMemory(g_cyclic_buf, PERIOD_BYTES - first);
             off = PERIOD_BYTES - first;
         }
         *read_off = off;
+        InterlockedExchange64(&g_read_qpc, (LONG64)now_us());
         InterlockedExchangeAdd64(&g_play_pos, (LONG64)PERIOD_BYTES);
+        g_stat.reads++;
+#ifdef UMI_PLAY_DUMP
+        dump_period(dst);
+#endif
+        { const u32 *w = (const u32 *)dst; u32 k = 0; while (k < PERIOD_FRAMES && !w[k]) k++; if (k == PERIOD_FRAMES) g_stat.empty++; }
     }
-    umi_dsb();
-    u32 wr[8] = { (u32)(g_dma_dsp_addr + 4096 * p), (u32)((g_dma_dsp_addr + 4096 * p) >> 32),
-                  g_map_handle, PERIOD_BYTES, p, 0, 0, 0 };
-    umi_adsp_apr(APR_SVC_ASM, STREAM_PORT, WRITE_TOKEN | p, ASM_CMD_WRITE_V2, wr, sizeof(wr), 0, NULL);
+    submit_period(p);
 }
+
+#ifdef UMI_PLAY_DUMP /* test build only: the last 10 s given to the speaker, written to \\SystemRoot\\Temp\\umi-play.raw at the end of a stream */
+#define DUMP_BYTES (1000u * PERIOD_BYTES)
+static u8 *g_dump; static u32 g_dump_n;
+void umi_save_raw(const void *p, u32 n);
+#endif
 
 static void PlaybackThread(PVOID ctx)
 {
@@ -329,24 +362,50 @@ static void PlaybackThread(PVOID ctx)
 
     InterlockedExchange(&g_returned_mask, 0);
     InterlockedExchange(&g_written_done, 0);
-    u32 read_off = 0;
+    /* continue where the last pause stopped; umi_sound_reset_position() starts again at 0 */
+    u32 read_off = g_cyclic_size ? (u32)((u64)InterlockedCompareExchange64(&g_play_pos, 0, 0) % g_cyclic_size) : 0;
     u32 in_flight = 0;
+    u64 last = now_us();
+    RtlZeroMemory(&g_stat, sizeof(g_stat));
+#ifdef UMI_PLAY_DUMP
+    if (!g_dump) g_dump = (u8 *)ExAllocatePool2(POOL_FLAG_NON_PAGED, DUMP_BYTES, UMI_TAG);
+    g_dump_n = 0;
+#endif
+    ExSetTimerResolution(10000, TRUE); /* 1 ms: without it the 2 ms wait below can take 15.6 ms */
 
+    /* Lead-in of silence. The Windows buffer is read only as fast as it is played: reading ahead here took sound that was not written yet. */
     for (u32 p = 0; p < PERIODS; p++) {
-        fill_period_from_cyclic(p, &read_off);
+        RtlZeroMemory(g_dma_va + 4096 * p, PERIOD_BYTES);
+        submit_period(p);
         in_flight++;
     }
 
+    /* The DSP takes several periods at once when a stream starts. They are refilled with silence: Windows has written only the first 10 ms by then,
+       and reading on would leave a 10-20 ms hole just after the start of every sound. */
+    u64 first_back = 0;
+    u32 lead = 0;
+    BOOLEAN steady = FALSE;
     u32 health_ticks = 0;
     while (!InterlockedCompareExchange(&g_play_stop, 0, 0)) {
         umi_adsp_pump();
         LONG back = InterlockedExchange(&g_returned_mask, 0);
+        { u64 t = now_us(); if (t - last > g_stat.max_gap_us) g_stat.max_gap_us = (u32)(t - last); last = t; }
         if (back) {
+            if (back & (back - 1)) g_stat.doubles++;
+            if (in_flight <= 2) g_stat.low++;
+            if (!first_back) first_back = last;
+            if (!steady && last - first_back >= 20000) steady = TRUE;
             for (u32 p = 0; p < PERIODS; p++) {
                 if (!(back & (1 << p))) continue;
                 in_flight--;
                 if (!InterlockedCompareExchange(&g_play_stop, 0, 0)) {
-                    fill_period_from_cyclic(p, &read_off);
+                    if (steady) {
+                        fill_period_from_cyclic(p, &read_off);
+                    } else {
+                        RtlZeroMemory(g_dma_va + 4096 * p, PERIOD_BYTES);
+                        submit_period(p);
+                        lead++;
+                    }
                     in_flight++;
                 }
             }
@@ -369,9 +428,25 @@ static void PlaybackThread(PVOID ctx)
         umi_sleep_ms(2);
     }
 
+    ExSetTimerResolution(0, FALSE);
+    umi_log("sound: played %u periods, empty %u, several back at once %u, nearly dry %u, longest wait %u us, silent at start %u\n", g_stat.reads, g_stat.empty, g_stat.doubles, g_stat.low, g_stat.max_gap_us, lead);
     umi_speaker_stop();
+#ifdef UMI_PLAY_DUMP
+    if (g_dump && g_dump_n) {
+        u32 at = (g_dump_n % 1000u) * PERIOD_BYTES;
+        if (g_dump_n <= 1000u) umi_save_raw(g_dump, g_dump_n * PERIOD_BYTES);
+        else { umi_save_raw(g_dump + at, DUMP_BYTES - at); if (at) umi_save_raw(NULL, 0), umi_save_raw(g_dump, at); }
+    }
+#endif
     PsTerminateSystemThread(STATUS_SUCCESS);
 }
+
+#ifdef UMI_PLAY_DUMP
+static void dump_period(const u8 *src)
+{
+    if (g_dump) { RtlCopyMemory(g_dump + (g_dump_n % 1000u) * PERIOD_BYTES, src, PERIOD_BYTES); g_dump_n++; }
+}
+#endif
 
 BOOLEAN umi_sound_start_playback(u8 *cyclic_buf, u32 cyclic_size)
 {
@@ -383,7 +458,6 @@ BOOLEAN umi_sound_start_playback(u8 *cyclic_buf, u32 cyclic_size)
     }
     g_cyclic_buf = cyclic_buf;
     g_cyclic_size = cyclic_size;
-    InterlockedExchange64(&g_play_pos, 0);
     InterlockedExchange(&g_play_stop, 0);
     HANDLE th = NULL;
     NTSTATUS st = PsCreateSystemThread(&th, THREAD_ALL_ACCESS, NULL, NULL, NULL, PlaybackThread, NULL);
@@ -410,9 +484,16 @@ void umi_sound_stop_playback(void)
     KeReleaseMutex(&g_play_lock, FALSE);
 }
 
+void umi_sound_reset_position(void) { InterlockedExchange64(&g_play_pos, 0); InterlockedExchange64(&g_read_qpc, 0); }
+
+/* Moves evenly between two reads (192 bytes per ms) and never passes what was read. */
 u64 umi_sound_get_position(void)
 {
-    u64 pos = (u64)InterlockedCompareExchange64(&g_play_pos, 0, 0);
+    u64 pos = (u64)InterlockedCompareExchange64(&g_play_pos, 0, 0), t = (u64)InterlockedCompareExchange64(&g_read_qpc, 0, 0);
+    if (pos >= PERIOD_BYTES && t) {
+        u64 n = now_us(), done = n > t ? (n - t) * 192 / 1000 : 0;
+        pos = pos - PERIOD_BYTES + (done > PERIOD_BYTES ? PERIOD_BYTES : (done & ~3ull));
+    }
     u32 sz = g_cyclic_size;
     return sz ? (pos % sz) : 0;
 }
@@ -424,10 +505,10 @@ void umi_sound_set_volume(s32 db_16_16, BOOLEAN muted)
     if (muted || db_16_16 <= -96 * 65536) {
         atten = 816; /* -102 dB mute */
     } else if (db_16_16 >= 0) {
-        atten = 24;  /* safe -3 dB ceiling below unity */
+        atten = 0;   /* 0 dB, the level Android uses (AMP PCM Gain 18, speaker protection active) */
     } else {
         u32 neg_db_eighths = (u32)((-(s64)db_16_16) >> 13); /* divide by 8192 = 65536/8 */
-        atten = neg_db_eighths + 24;
+        atten = neg_db_eighths;
         if (atten > 816) atten = 816;
     }
     InterlockedExchange(&g_vol_atten, (LONG)atten);

@@ -107,6 +107,7 @@ void    umi_sound_close(void);
 BOOLEAN umi_sound_start_playback(u8 *cyclic_buf, u32 cyclic_size);
 void    umi_sound_stop_playback(void);
 u64     umi_sound_get_position(void);
+void    umi_sound_reset_position(void);
 void    umi_sound_set_volume(s32 db_16_16, BOOLEAN muted);
 
 /* Microphone (LPASS TX_MACRO + WCD9380 SoundWire + AFE 0xB037 + ADM TX + ASM READ_V3) */
@@ -115,7 +116,7 @@ void    umi_mic_close(void);
 BOOLEAN umi_mic_start_capture(u8 *cyclic_buf, u32 cyclic_size);
 void    umi_mic_stop_capture(void);
 u64     umi_mic_get_position(void);
-void    umi_mic_on_read_done(u32 tok);
+void    umi_mic_on_read_done(u32 tok, u32 op, const u32 *pay, u32 len);
 
 #ifdef __cplusplus
 }

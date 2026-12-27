@@ -377,6 +377,7 @@ static BOOLEAN cs_dsp_boot(u8 a)
         !cs_update(a, 0x00002c04, 0x7e0, 0x1b << 5) ||
         !cs_update(a, 0x00002c04, 0x10, 0) ||
         !cs_update(a, 0x00002c04, 7, 0) ||
+        !cs_write(a, 0x00002d10, 52u | (84u << 12)) || /* sample rate monitor window for a 1.536 MHz bit clock, as in the Linux driver */
         !cs_update(a, 0x00002c04, 0x800, 0) ||
         !cs_update(a, 0x00002c04, 0x10010, 0x10010)) return FALSE;
     u32 xmb = 0, ymb = 0, xms = 0, yms = 0;

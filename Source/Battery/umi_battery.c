@@ -11,6 +11,7 @@
 #include <ntstrsafe.h>
 #include <wdf.h>
 #include <batclass.h>
+#include "umi_spmi_lock.h"
 
 /* SM8250 SPMI PMIC Arbiter (v5) physical ranges */
 #define SPMI_CORE_PHYS      0x0C440000ULL
@@ -248,7 +249,7 @@ static USHORT SpmiFindApid(PBATT_CTX c, USHORT ppid, ULONG channels, ULONG *out_
 }
 
 /* Atomic 1..4 byte burst read through observer channel */
-static NTSTATUS SpmiReadBurst(PBATT_CTX c, USHORT apid, UCHAR reg, UCHAR *out, ULONG count)
+static NTSTATUS SpmiReadBurstLocked(PBATT_CTX c, USHORT apid, UCHAR reg, UCHAR *out, ULONG count)
 {
     if (apid == SPMI_NO_APID || apid >= 512 || !c->SpmiObs || count == 0 || count > 4)
         return STATUS_DEVICE_NOT_READY;
@@ -274,6 +275,14 @@ static NTSTATUS SpmiReadBurst(PBATT_CTX c, USHORT apid, UCHAR reg, UCHAR *out, U
     return STATUS_IO_DEVICE_ERROR;
 }
 
+static NTSTATUS SpmiReadBurst(PBATT_CTX c, USHORT apid, UCHAR reg, UCHAR *out, ULONG count)
+{
+    if (!SpmiLockTake()) return STATUS_IO_TIMEOUT;
+    NTSTATUS st = SpmiReadBurstLocked(c, apid, reg, out, count);
+    SpmiLockGive();
+    return st;
+}
+
 static NTSTATUS SpmiReadByte(PBATT_CTX c, USHORT apid, UCHAR reg, UCHAR *out)
 {
     return SpmiReadBurst(c, apid, reg, out, 1);
@@ -291,7 +300,7 @@ static NTSTATUS SpmiReadBytes(PBATT_CTX c, USHORT apid, UCHAR reg, UCHAR *out, U
     return STATUS_SUCCESS;
 }
 
-static NTSTATUS SpmiWriteByte(PUCHAR wr_ch, UCHAR reg, UCHAR val)
+static NTSTATUS SpmiWriteByteLocked(PUCHAR wr_ch, UCHAR reg, UCHAR val)
 {
     if (!wr_ch) return STATUS_DEVICE_NOT_READY;
     for (int tries = 0; tries < 3; tries++) {
@@ -311,6 +320,14 @@ static NTSTATUS SpmiWriteByte(PUCHAR wr_ch, UCHAR reg, UCHAR val)
         return STATUS_SUCCESS;
     }
     return STATUS_IO_DEVICE_ERROR;
+}
+
+static NTSTATUS SpmiWriteByte(PUCHAR wr_ch, UCHAR reg, UCHAR val)
+{
+    if (!SpmiLockTake()) return STATUS_IO_TIMEOUT;
+    NTSTATUS st = SpmiWriteByteLocked(wr_ch, reg, val);
+    SpmiLockGive();
+    return st;
 }
 
 static NTSTATUS SpmiUpdateBits(PBATT_CTX c, USHORT apid, PUCHAR wr_ch, UCHAR reg, UCHAR mask, UCHAR val)
@@ -340,6 +357,7 @@ static void SpmiUnmap(PBATT_CTX c)
     if (c->WrMisc)     { MmUnmapIoSpace(c->WrMisc, 0x1000); c->WrMisc = NULL; }
     if (c->WrPdphy)    { MmUnmapIoSpace(c->WrPdphy, 0x1000); c->WrPdphy = NULL; }
     if (c->WrGpio12)   { MmUnmapIoSpace(c->WrGpio12, 0x1000); c->WrGpio12 = NULL; }
+    SpmiLockClose();
     if (c->SpmiCore)   { MmUnmapIoSpace(c->SpmiCore, SPMI_CORE_SIZE); c->SpmiCore = NULL; }
     if (c->SpmiOwners) { MmUnmapIoSpace(c->SpmiOwners, SPMI_OWNERS_SIZE); c->SpmiOwners = NULL; }
     if (c->SpmiObs)    { MmUnmapIoSpace(c->SpmiObs, SPMI_OBS_SIZE); c->SpmiObs = NULL; }
@@ -681,6 +699,7 @@ static void UsbPdNegotiateLocked(PBATT_CTX c)
 static NTSTATUS SpmiInit(PBATT_CTX c)
 {
     PHYSICAL_ADDRESS pa;
+    SpmiLockOpen();
     pa.QuadPart = (LONGLONG)SPMI_CORE_PHYS;
     c->SpmiCore = (PUCHAR)MmMapIoSpace(pa, SPMI_CORE_SIZE, MmNonCached);
     pa.QuadPart = (LONGLONG)SPMI_OWNERS_PHYS;

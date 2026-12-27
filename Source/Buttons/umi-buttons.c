@@ -65,13 +65,14 @@ void Tick(WDFTIMER timer){CTX*c=GetCtx(WdfTimerGetParentObject(timer));if(!c->ru
  if(c->running)WdfTimerStart(timer,WDF_REL_TIMEOUT_IN_MS(10));
 }
 static void Unmap(CTX*c){
+ SpmiLockClose();
  if(c->bus.core)MmUnmapIoSpace(c->bus.core,0x2000);
  if(c->bus.owners)MmUnmapIoSpace(c->bus.owners,0x1000);
  if(c->bus.observer)MmUnmapIoSpace(c->bus.observer,0x10000);
  RtlZeroMemory(&c->bus,sizeof(c->bus));
 }
 EVT_WDF_DEVICE_PREPARE_HARDWARE Prepare;
-NTSTATUS Prepare(WDFDEVICE d,WDFCMRESLIST raw,WDFCMRESLIST tr){UNREFERENCED_PARAMETER(raw);CTX*c=GetCtx(d);
+NTSTATUS Prepare(WDFDEVICE d,WDFCMRESLIST raw,WDFCMRESLIST tr){UNREFERENCED_PARAMETER(raw);CTX*c=GetCtx(d);SpmiLockOpen();
  for(ULONG i=0;i<WdfCmResourceListGetCount(tr);i++){
   PCM_PARTIAL_RESOURCE_DESCRIPTOR r=WdfCmResourceListGetDescriptor(tr,i);if(r->Type!=CmResourceTypeMemory)continue;
   PUCHAR*dest=NULL;ULONG length=0;
