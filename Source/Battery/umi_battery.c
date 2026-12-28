@@ -29,6 +29,7 @@ typedef struct _SPMI_REQ {
 #define PPID_PM8150B_CHG    0x210u  /* 0x1000: SMB5 CHGR */
 #define PPID_PM8150B_DCDC   0x211u  /* 0x1100: SMB5 DCDC / OTG */
 #define PPID_PM8150B_USBIN  0x213u  /* 0x1300: SMB5 USBIN */
+#define PPID_PM8150B_DCIN   0x214u  /* 0x1400: SMB5 DCIN (on the Mi 10: "wireless power present") */
 #define PPID_PM8150B_TYPEC  0x215u  /* 0x1500: SMB5 TYPEC */
 #define PPID_PM8150B_MISC   0x216u  /* 0x1600: SMB5 MISC (WDOG/AICL) */
 #define PPID_PM8150B_PDPHY  0x217u  /* 0x1700: SMB5 USB_PDPHY */
@@ -68,6 +69,9 @@ typedef struct _SPMI_REQ {
 #define REG_USBIN_ICL_OPT       0x66u /* bit 0 = USBIN_MODE_CHG_BIT */
 #define REG_USBIN_ICL_CFG       0x70u /* 50 mA / LSB */
 #define REG_USBIN_AICL_OPT      0x80u /* bits 7,4,3,2 */
+
+/* SMB5 DCIN (0x1400) offsets */
+#define REG_DCIN_INT_RT_STS     0x10u /* bit 6 = DCIN_PON: the wireless receiver delivers power */
 
 /* SMB5 TYPEC (0x1500) offsets */
 #define REG_TYPEC_SNK_STATUS    0x06u /* TYPE_C_SNK_STATUS */
@@ -161,6 +165,11 @@ typedef struct _BATT_CTX {
     BOOLEAN         ApsdConfigured;
     BOOLEAN         PdAttempted;
     BOOLEAN         PdActive;
+    UCHAR           PdTries;
+    UCHAR           ApsdTries;      /* detection runs started for this plug-in */
+    UCHAR           ApsdWait;       /* polls left until the running detection is started again */
+    UCHAR           WlsStep;        /* wireless: 0 = off, 1..3 = steps of the input current */
+    UCHAR           LastPort[4];
     ULONG           PdVoltageMv;
     ULONG           PdCurrentMa;
     UCHAR           PdMsgId;
@@ -374,9 +383,24 @@ static void Smb5ConfigurePluggedInLocked(PBATT_CTX c)
     if (!NT_SUCCESS(SpmiReadByte(c, c->ApidUsbin, REG_USBIN_APSD_STATUS, &apsd_st)))
         return;
     if (!(apsd_st & 0x01u)) {
-        /* APSD not done yet: trigger APSD rerun and wait for next poll */
-        SpmiUpdateBits(c, c->ApidUsbin, c->WrUsbin, REG_USBIN_CMD_APSD, 0x01, 0x01);
-        BattLog("smb5: apsd not done (0x%02x), triggered APSD rerun\n", apsd_st);
+        /* Not done yet. A new run stops the one in progress, so give each run five polls, and stop after three runs. */
+        if (c->ApsdWait) { c->ApsdWait--; return; }
+        if (c->ApsdTries < 3u) {
+            c->ApsdTries++;
+            c->ApsdWait = 4;
+            SpmiUpdateBits(c, c->ApidUsbin, c->WrUsbin, REG_USBIN_CMD_APSD, 0x01, 0x01);
+            BattLog("smb5: apsd not done (0x%02x), run %u started\n", apsd_st, c->ApsdTries);
+            return;
+        }
+        /* No result: use the current the charger or cable announces on the CC pin (Rp) */
+        UCHAR snk = 0, raw = 10;                                 /* 500 mA */
+        SpmiReadByte(c, c->ApidTypec, REG_TYPEC_SNK_STATUS, &snk);
+        if (snk & 0x02u) raw = 60;                               /* Rp 3.0 A */
+        else if (snk & 0x04u) raw = 30;                          /* Rp 1.5 A */
+        if (!c->PdActive)
+            SpmiWriteByte(c->WrUsbin, REG_USBIN_ICL_CFG, raw);
+        c->ApsdConfigured = TRUE;
+        BattLog("smb5: no apsd result, CC says 0x%02x -> ICL=%umA (pd=%u)\n", snk, (ULONG)raw * 50u, c->PdActive ? 1u : 0u);
         return;
     }
     if (!NT_SUCCESS(SpmiReadByte(c, c->ApidUsbin, REG_USBIN_APSD_RESULT, &apsd_res)))
@@ -395,6 +419,38 @@ static void Smb5ConfigurePluggedInLocked(PBATT_CTX c)
     c->ApsdConfigured = TRUE;
     BattLog("smb5: apsd=0x%02x res=0x%02x -> set ICL=%umA (pd=%u)\n",
             apsd_st, apsd_res, (ULONG)icl_raw * 50u, c->PdActive ? 1u : 0u);
+}
+
+/* ---- Wireless charging ----
+ * The Mi 10's wireless receiver starts by itself on a pad and feeds the USB input of the charger (Android: mi,wireless-by-usbin).
+ * It must be loaded slowly: 250 -> 500 -> 800 mA, one step per poll (Android: BPP_DEFAULT_CURRENT). No charger detection and no
+ * USB-PD here, there is no cable. More than about 4 W needs the receiver's own I2C protocol and is not done. */
+static void WirelessLocked(PBATT_CTX c, BOOLEAN present)
+{
+    static const UCHAR icl[3] = { 5, 10, 16 }; /* 50 mA units */
+    if (!c->WrUsbin) return;
+    if (!present) {
+        if (c->WlsStep) {
+            SpmiUpdateBits(c, c->ApidUsbin, c->WrUsbin, REG_USBIN_CMD_ICL_OVR, 0x01, 0x00);
+            SpmiUpdateBits(c, c->ApidUsbin, c->WrUsbin, REG_USBIN_LOAD_CFG, 0x10, 0x00);
+            c->WlsStep = 0;
+            c->ApsdConfigured = FALSE;
+            BattLog("wls: wireless power gone\n");
+        }
+        return;
+    }
+    if (c->WlsStep >= 3u) return;
+    if (!c->WlsStep) {
+        SpmiWriteByte(c->WrUsbin, REG_USBIN_ADAPTER_ALLOW, 0x03);
+        SpmiUpdateBits(c, c->ApidUsbin, c->WrUsbin, REG_USBIN_ICL_OPT, 0x01, 0x01);
+        SpmiUpdateBits(c, c->ApidUsbin, c->WrUsbin, REG_USBIN_LOAD_CFG, 0x10, 0x10);   /* Android: SW_OVERRIDE_NO_CC_MODE */
+        if (c->WrChg) SpmiUpdateBits(c, c->ApidChg, c->WrChg, REG_CHG_ENABLE_CMD, 0x01, 0x01);
+    }
+    SpmiWriteByte(c->WrUsbin, REG_USBIN_ICL_CFG, icl[c->WlsStep]);
+    SpmiUpdateBits(c, c->ApidUsbin, c->WrUsbin, REG_USBIN_CMD_ICL_OVR, 0x01, 0x01);
+    SpmiUpdateBits(c, c->ApidUsbin, c->WrUsbin, REG_USBIN_CMD_IL, 0x01, 0x00);
+    BattLog("wls: wireless power, ICL=%umA\n", (ULONG)icl[c->WlsStep] * 50u);
+    c->WlsStep++;
 }
 
 /* ---- PM8150B USB-PD 2.0/3.0 Sink Negotiation (up to 9V @ 3A = 27W) ---- */
@@ -639,6 +695,7 @@ static void UsbPdNegotiateLocked(PBATT_CTX c)
             SpmiWriteByte(c->WrUsbin, REG_USBIN_ADAPTER_ALLOW, 0x03);
             SpmiUpdateBits(c, c->ApidUsbin, c->WrUsbin, REG_USBIN_CMD_ICL_OVR, 0x01, 0x01);
             SpmiWriteByte(c->WrUsbin, REG_USBIN_ICL_CFG, icl_raw);
+            c->ApsdConfigured = TRUE;   /* the contract decides the current */
             BattLog("pd: CONTRACT ACTIVE %umV @ %umA -> SMB5 ICL=%umA\n",
                     best_mv, best_ma, (ULONG)icl_raw * 50u);
         }
@@ -653,6 +710,10 @@ static void UsbPdNegotiateLocked(PBATT_CTX c)
             }
             PdSleepMs(1);
         }
+    } else if (c->PdTries < 2u) {
+        c->PdTries++;               /* the charger speaks USB-PD but did not answer: again at the next poll */
+        c->PdAttempted = FALSE;
+        BattLog("pd: no answer to the request, try again (%u)\n", c->PdTries);
     }
 }
 
@@ -820,12 +881,25 @@ static BOOLEAN ReadHardwareSampleLocked(PBATT_CTX c, UMI_BATT_SAMPLE *out)
         s.UsbOnline = (!otg_src && ((usbin & (1u << 4)) != 0));
     }
 
+    /* Wireless power: DCIN_PON is set and no cable is attached (CC_ATTACHED clear) */
+    UCHAR dcin = 0;
+    SpmiReadByte(c, PPID_PM8150B_DCIN, REG_DCIN_INT_RT_STS, &dcin);
+    BOOLEAN wls = (got_usb && s.UsbOnline && (dcin & 0x40u) && !(tc_misc & 0x01u));
+    if (usbin != c->LastPort[0] || dcin != c->LastPort[1] || tc_misc != c->LastPort[2]) {
+        c->LastPort[0] = usbin; c->LastPort[1] = dcin; c->LastPort[2] = tc_misc;
+        BattLog("port: usbin=%02x dcin=%02x cc=%02x\n", usbin, dcin, tc_misc);
+    }
+    if (got_usb)
+        WirelessLocked(c, wls);
+
     if (got_usb) {
         if (s.UsbOnline) {
-            if (!c->PrevUsbOnline || !c->ApsdConfigured)
-                Smb5ConfigurePluggedInLocked(c);
-            if (!c->PrevUsbOnline || !c->PdAttempted)
-                UsbPdNegotiateLocked(c);
+            if (!wls) {
+                if (!c->PrevUsbOnline || !c->ApsdConfigured)
+                    Smb5ConfigurePluggedInLocked(c);
+                if (!c->PrevUsbOnline || !c->PdAttempted)
+                    UsbPdNegotiateLocked(c);
+            }
             s.PowerState = BATTERY_POWER_ON_LINE;
             UCHAR st1 = 0, st2 = 0;
             if (c->ApidChg != SPMI_NO_APID &&
@@ -841,6 +915,9 @@ static BOOLEAN ReadHardwareSampleLocked(PBATT_CTX c, UMI_BATT_SAMPLE *out)
             }
         } else {
             c->ApsdConfigured = FALSE;
+            c->ApsdTries = 0;
+            c->ApsdWait = 0;
+            c->PdTries = 0;
             if (c->PdAttempted || c->PdActive)
                 UsbPdDisableLocked(c);
             s.PowerState = BATTERY_DISCHARGING;
@@ -1067,7 +1144,7 @@ NTSTATUS BattPrepareHardware(_In_ WDFDEVICE Device, _In_ WDFCMRESLIST Raw, _In_ 
     UNREFERENCED_PARAMETER(Tr);
     PBATT_CTX c = GetBattCtx(Device);
     BattLogInit();
-    BattLog("=== UMI Battery KMDF v1.1.0.1 (USB-PD Sink + Ext 5V Boost GPIO12 + OTG + VCONN) PrepareHardware ===\n");
+    BattLog("=== UMI Battery KMDF v1.2.0.0 (USB-PD Sink + Ext 5V Boost GPIO12 + OTG + VCONN) PrepareHardware ===\n");
 
     NTSTATUS st = SpmiInit(c);
     if (!NT_SUCCESS(st)) {

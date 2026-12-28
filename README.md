@@ -24,7 +24,7 @@ Everything in `Drivers/` is the exact set that runs on the phone (2026-12-28).
 | 🪵 USB                  |       | ✅ |
 | 🔊 Audio                |       | ✅ |
 | 🧭 Sensor               |       | ✅ |
-| 🛡️ TPM                 |       | ❌ |
+| 🛡️ TPM                 | Not possible: Xiaomi's firmware has none | ❌ |
 | 👆 Touch                |       | ✅ |
 | 🔌 Charge               |       | ✅ |
 | 📳 Vibration motor      |       | ✅ |
@@ -69,17 +69,17 @@ Everything in `Drivers/` is the exact set that runs on the phone (2026-12-28).
 
 #### ✨ Mi 10 specials
 
-| Feature                         | Notes                                            | Status |
-|:--------------------------------|:-------------------------------------------------|:------:|
-| 🧠 NPU (Hexagon 698)             | Runs our test programs, no driver to install yet | ⚠️ |
-| 🖥️ 90 Hz AMOLED                 |                                                  | ✅ |
-| 🎮 DirectX 12                    |                                                  | ✅ |
-| 🌈 HDR                           |                                                  | ❌ |
-| 📡 5G                            |                                                  | ❌ |
-| ⚡ USB-PD fast charging          | Untested                                         | ⚠️ |
-| 🔋 Wireless charging             | Untested                                         | ❔ |
-| 🔄 Reverse wireless charging     |                                                  | ❌ |
-| 📺 IR blaster                    |                                                  | ❌ |
+| Feature                     | Notes                                            | Status |
+|:----------------------------|:-------------------------------------------------|:------:|
+| 🧠 NPU (Hexagon 698)         | Runs our test programs, no driver to install yet | ⚠️ |
+| 🖥️ 90 Hz AMOLED             |                                                  | ✅ |
+| 🎮 DirectX 12                |                                                  | ✅ |
+| 🌈 HDR                       |                                                  | ❌ |
+| 📡 5G                        |                                                  | ❌ |
+| ⚡ USB-PD fast charging      | Works at 5 V, 9 V is untested                    | ⚠️ |
+| 🔋 Wireless charging         | Up to about 4 W, untested on a charging pad      | ⚠️ |
+| 🔄 Reverse wireless charging |                                                  | ❌ |
+| 📺 IR blaster                |                                                  | ❌ |
 
 The GPU driver (`Drivers/GPU`) is Qualcomm's Adreno 690 driver, patched for the Adreno 650, with our own display code in the same file.
 
@@ -109,7 +109,9 @@ These are test-signed files. Patched files are not official Qualcomm drivers. Wh
 
 - The GPU always runs at 587 MHz, and a GPU hang ends in a blue screen.
 - 32-bit programs still get the unpatched Adreno 690 Direct3D files.
-- H.265, VP9 and AV1 video are decoded by the CPU. There is no hardware encoding.
+- AV1 video is decoded by the CPU. There is no hardware encoding.
+- No TPM: it would have to run inside the phone's TrustZone, which only accepts firmware signed by Xiaomi, and Xiaomi's firmware has none.
+- Wireless charging is limited to about 4 W. Faster needs the protocol of the receiver chip, which is not done.
 
 ## Sources
 
