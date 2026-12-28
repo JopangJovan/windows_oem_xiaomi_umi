@@ -9,19 +9,66 @@ These driver files are not perfect, typos may exist, feel free to file an issue 
 
 Everything in `Drivers/` is the exact set that runs on the phone (2026-12-28).
 
-| Component | Driver | Status | Notes |
-|---|---|---|---|
-| **GPU & Display** | `Drivers/GPU` (`qcdx8280` 30.0.4375.5614) | ✅ Working | Qualcomm's Adreno 690 driver, patched for the Adreno 650, with our own display code in the same file. Direct3D 11, Direct3D 12 (12_1), native panel output at 60 and 90 Hz, H.264 decoding |
-| **Touchscreen** | `Drivers/Touch` (v1.0.0.0) | ✅ Working | FTS521, 10 fingers, over Qualcomm's I2C and GPIO drivers |
-| **Vibration, Temp & Hall** | `Drivers/Haptics` (v1.2.0.0) | ✅ Working | AW8697 over Qualcomm's I2C driver, `Windows.Devices.Haptics`. Windows itself does not vibrate on touch or typing |
-| **Side Buttons** | Windows' own, through `qcpmicgpio` | ✅ Working | No own driver any more |
-| **WLAN** | `Drivers/WLAN` (`qcwlan6800sc8180`) | ✅ Working | QCA6390, original Qualcomm driver |
-| **Bluetooth** | `Drivers/Bluetooth` (v1.0.0.7) | ✅ Working | QCA6390 |
-| **Speakers & Mic** | `Drivers/Audio` (v0.2.0.0) | ✅ Working | Two CS35L41 amplifiers, internal microphone, ultrasound for the proximity sensor |
-| **Battery & Charging** | `Drivers/Battery` (v1.1.0.1) | ✅ Working | PM8150B. USB Power Delivery is not tested |
-| **Sensors** | `Drivers/Sensors` (v1.2.0.0) | ✅ Working | Accelerometer, auto-rotation, gyroscope, magnetometer, compass, gravity, light, barometer |
-| **Proximity** | `Drivers/Sensors` + `Drivers/Audio` | ⚠️ Testing | Ultrasound (Elliptic Labs). Tested with simulated distances, not yet with a real hand |
-| **NPU** | none (`Source/NPU`) | ❌ | Experiment only: the Hexagon 698 ran a matrix test correctly. No driver to install |
+| Feature                | Notes | Status |
+|:-----------------------|:------|:------:|
+| ⌨️ Side buttons        |       | ✅ |
+| ♋ Cellular Calls       |       | ❌ |
+| ♋ Cellular Data        |       | ❌ |
+| ♋ Cellular Texts       |       | ❌ |
+| ♋ Wifi                 |       | ✅ |
+| 📦 UFS                  |       | ✅ |
+| 🔵 Bluetooth            |       | ✅ |
+| 🎆 GPU                  |       | ✅ |
+| 🔋 Battery              |       | ✅ |
+| 📌 GPS                  |       | ❌ |
+| 🪵 USB                  |       | ✅ |
+| 🔊 Audio                |       | ✅ |
+| 🧭 Sensor               |       | ✅ |
+| 🛡️ TPM                 |       | ❌ |
+| 👆 Touch                |       | ✅ |
+| 🔌 Charge               |       | ✅ |
+| 📳 Vibration motor      |       | ✅ |
+| 🔦 LED                  |       | ❌ |
+| 📸 Camera Flash         |       | ❌ |
+| 🏷️ NFC                 |       | ❌ |
+| 📸 Camera               |       | ❌ |
+| 🧬 Fingerprint scanner  |       | ❌ |
+
+### Detailed status
+
+#### 🔊 Audio
+
+| Feature                 | Notes                                                     | Status |
+|:------------------------|:----------------------------------------------------------|:------:|
+| 🔉 Audio Speaker         |                                                           | ✅ |
+| 🔉 Handset Speaker       |                                                           | ✅ |
+| 🔉 AUX                   | No headphone jack on this phone                           | ❌ |
+| 🎙️ Internal Top Mic     | One of the two microphones works, not known yet which one | ❔ |
+| 🎙️ Internal Bottom Mic  | One of the two microphones works, not known yet which one | ❔ |
+
+#### 🧭 Sensors
+
+| Feature          | Notes    | Status |
+|:-----------------|:---------|:------:|
+| 🧭 Accelerometer  |          | ✅ |
+| 🧭 Gyroscope      |          | ✅ |
+| 🧭 Light sensor   |          | ✅ |
+| 🧭 Magnetometer   |          | ✅ |
+| 🧭 Proximity      | Untested | ⚠️ |
+| 🧭 Compass        |          | ✅ |
+| 🧭 Gravity        |          | ✅ |
+| 🧭 Barometer      |          | ✅ |
+| 🧭 Hall           |          | ✅ |
+| 🧭 Temperature    |          | ✅ |
+
+#### 🎆 GPU
+
+| Feature               | Notes | Status |
+|:----------------------|:------|:------:|
+| 📲 Brightness control  |       | ✅ |
+| 🎆 X64 simulation      |       | ✅ |
+
+The GPU driver (`Drivers/GPU`) is Qualcomm's Adreno 690 driver, patched for the Adreno 650, with our own display code in the same file.
 
 ### Qualcomm SoC drivers (`Drivers/SoC`)
 
