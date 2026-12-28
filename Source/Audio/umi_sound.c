@@ -265,6 +265,22 @@ static BOOLEAN stream_open_hw(void)
            apr_cmd("ASM RUN", APR_SVC_ASM, STREAM_PORT, ASM_CMD_RUN_V2, run, sizeof(run), 0, NULL);
 }
 
+static PETHREAD g_amp_thread;      /* prepares the amplifiers after the start */
+static volatile LONG g_amp_stop;
+
+static void AmpThread(PVOID ctx)
+{
+    UNREFERENCED_PARAMETER(ctx);
+    if (!g_amp_stop && !umi_speaker_prepare()) umi_log("sound: amplifiers not ready\n");
+    PsTerminateSystemThread(STATUS_SUCCESS);
+}
+/* FALSE: still busy after the given time */
+static BOOLEAN amp_wait(u32 ms)
+{
+    LARGE_INTEGER to; to.QuadPart = -(LONGLONG)ms * 10000LL;
+    return !g_amp_thread || KeWaitForSingleObject(g_amp_thread, Executive, KernelMode, FALSE, &to) == STATUS_SUCCESS;
+}
+
 BOOLEAN umi_sound_open(void)
 {
     if (!g_play_lock_init) {
@@ -279,9 +295,16 @@ BOOLEAN umi_sound_open(void)
         umi_sound_close();
         return FALSE;
     }
-    if (!umi_speaker_prepare()) {
-        umi_sound_close();
-        return FALSE;
+    /* The amplifiers get their firmware over I2C, about 22 s: not while Windows waits for this device. */
+    InterlockedExchange(&g_amp_stop, 0);
+    {
+        HANDLE th = NULL;
+        if (!NT_SUCCESS(PsCreateSystemThread(&th, THREAD_ALL_ACCESS, NULL, NULL, NULL, AmpThread, NULL))) {
+            umi_sound_close();
+            return FALSE;
+        }
+        ObReferenceObjectByHandle(th, THREAD_ALL_ACCESS, *PsThreadType, KernelMode, (PVOID *)&g_amp_thread, NULL);
+        ZwClose(th);
     }
     g_hw_open = TRUE;
     umi_log("sound: hardware ready for WaveRT playback\n");
@@ -352,6 +375,7 @@ static void PlaybackThread(PVOID ctx)
     UNREFERENCED_PARAMETER(ctx);
     KeSetPriorityThread(KeGetCurrentThread(), LOW_REALTIME_PRIORITY);
 
+    while (!amp_wait(20)) if (g_play_stop) { PsTerminateSystemThread(STATUS_SUCCESS); return; }
     if (!umi_speaker_start()) {
         umi_log("sound: umi_speaker_start failed\n");
         PsTerminateSystemThread(STATUS_UNSUCCESSFUL);
@@ -518,6 +542,8 @@ void umi_sound_set_volume(s32 db_16_16, BOOLEAN muted)
 void umi_sound_close(void)
 {
     umi_sound_stop_playback();
+    InterlockedExchange(&g_amp_stop, 1);
+    if (g_amp_thread) { KeWaitForSingleObject(g_amp_thread, Executive, KernelMode, FALSE, NULL); ObDereferenceObject(g_amp_thread); g_amp_thread = NULL; }
     umi_speaker_shutdown();
     if (g_stream_open) { apr_cmd("ASM CLOSE", APR_SVC_ASM, STREAM_PORT, ASM_CMD_CLOSE, NULL, 0, 0, NULL); g_stream_open = FALSE; }
     if (g_copp_open)   { apr_cmd("ADM CLOSE", APR_SVC_ADM, (u16)g_copp, ADM_CMD_CLOSE_V5, NULL, 0, 0, NULL); g_copp_open = FALSE; }

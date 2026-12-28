@@ -3,7 +3,7 @@ Signature="$WINDOWS NT$"
 Class=System
 ClassGuid={4d36e97d-e325-11ce-bfc1-08002be10318}
 Provider=%Provider%
-DriverVer=12/27/2026,1.2.0.0
+DriverVer=12/27/2026,1.2.0.1
 CatalogFile=umi-haptics.cat
 PnpLockdown=1
 
@@ -15,15 +15,18 @@ PnpLockdown=1
 
 [DestinationDirs]
 Files=13
+Firmware0=12,"umi-haptics"
 
 [SourceDisksNames]
 1=%Disk%
 
 [SourceDisksFiles]
 umi-haptics.sys=1
+"aw8697_haptic.bin"=1,fw
 
 [Install.NT]
 CopyFiles=Files
+CopyFiles=Firmware0
 
 [Files]
 umi-haptics.sys
@@ -54,3 +57,6 @@ KmdfLibraryVersion=1.31
 Provider="UMI development"
 Device="Xiaomi Mi 10 Vibration Motor (AW8697)"
 Disk="UMI Haptics Package"
+
+[Firmware0]
+"aw8697_haptic.bin"

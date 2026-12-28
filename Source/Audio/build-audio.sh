@@ -8,5 +8,5 @@ F="${ULTRA_TEST:+-DUMI_ULTRA_TEST} --target=aarch64-pc-windows-msvc -fms-extensi
 for f in umi_adsp umi_cs35l41 umi_sound umi_mic; do clang $F -c $f.c -o $f.obj; done   # umi_mic.c includes umi_ultra.c
 clang++ $F -fno-exceptions -fno-rtti -fno-threadsafe-statics -c umi_wavert.cpp -o umi_wavert.obj
 lld-link /driver /subsystem:native,10.00 /osversion:10.0 /version:10.0 /dynamicbase /nxcompat /tsaware:no /machine:arm64 /entry:DriverEntry /nodefaultlib /out:/tmp/s.sys *.obj $LIB/portcls.lib $LIB/stdunk.lib $LIB/ksguid.lib $LIB/ntoskrnl.lib $LIB/hal.lib $LIB/libcntpr.lib $LIB/bufferoverflowfastfailk.lib
-S="osslsigncode sign -certs /ws/tools/cert/umi-cs.crt -key /ws/tools/cert/umi-cs.key -h sha256"; O=$R/out; rm -rf $O; mkdir -p $O; $S -in /tmp/s.sys -out $O/umi-audio.sys | tail -1; cp $R/umi-audio.inf $O/; cd $O
-/ws/tools/generate-cat-file/gencat.sh -o /tmp/s.cat -h 'ACPI\UMI0005' -O _v100_ARM64 -A 2:10.0 umi-audio.inf umi-audio.sys >/dev/null; $S -in /tmp/s.cat -out umi-audio.cat | tail -1; ls -l
+S="osslsigncode sign -certs /ws/tools/cert/umi-cs.crt -key /ws/tools/cert/umi-cs.key -h sha256"; O=$R/out; rm -rf $O; mkdir -p $O; $S -in /tmp/s.sys -out $O/umi-audio.sys | tail -1; cp $R/umi-audio.inf $O/; cd $O; FW=$(python3 /ws/windows_oem_xiaomi_umi/Source/add_firmware.py umi-audio.inf /ws/soc-port/fw/audio umi-audio)
+/ws/tools/generate-cat-file/gencat.sh -o /tmp/s.cat -h 'ACPI\UMI0005' -O _v100_ARM64 -A 2:10.0 umi-audio.inf umi-audio.sys $FW >/dev/null; $S -in /tmp/s.cat -out umi-audio.cat | tail -1; ls -l

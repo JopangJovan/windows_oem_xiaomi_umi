@@ -12,15 +12,15 @@ Everything in `Drivers/` is the exact set that runs on the phone (2026-12-28).
 | Feature                | Notes | Status |
 |:-----------------------|:------|:------:|
 | ⌨️ Side buttons        |       | ✅ |
-| ♋ Cellular Calls       |       | ❌ |
-| ♋ Cellular Data        |       | ❌ |
-| ♋ Cellular Texts       |       | ❌ |
+| ♋ Cellular Calls       | Modem finds networks, no SIM tested yet | ❌ |
+| ♋ Cellular Data        | Modem finds networks, no network adapter yet | ❌ |
+| ♋ Cellular Texts       | Modem finds networks, no SIM tested yet | ❌ |
 | ♋ Wifi                 |       | ✅ |
 | 📦 UFS                  |       | ✅ |
 | 🔵 Bluetooth            |       | ✅ |
 | 🎆 GPU                  |       | ✅ |
 | 🔋 Battery              |       | ✅ |
-| 📌 GPS                  |       | ❌ |
+| 📌 GPS                  |       | ✅ |
 | 🪵 USB                  |       | ✅ |
 | 🔊 Audio                |       | ✅ |
 | 🧭 Sensor               |       | ✅ |
@@ -95,19 +95,35 @@ The GPU driver (`Drivers/GPU`) is Qualcomm's Adreno 690 driver, patched for the 
 | `qcpil` | Firmware loader | Own INF for this phone, driver code unchanged |
 | `qcpep` | Power | Built from the open source QualcommPEP by NikkaGames, with changes for this phone |
 
+### Modem and GPS (`Drivers/Modem`)
+
+| Folder | What it is | Changed? |
+|---|---|---|
+| `qmuxmdm`, `qmuxmdmextension`, `qcgnss` | Qualcomm's QMUX and location drivers | No |
+| `mhihost` | Qualcomm's PCIe modem driver | **Patched**: one number, it waits 1 s and not 120 s for a service this modem does not have (`Source/Modem/make_mhihost.py`) |
+| `qcipcmux` | `qcipcmux.sys` (messages between Qualcomm's drivers and this modem, files for its radio) and `qcmdmefs.sys` (answers the modem's file system) | **Our own drivers**, not made or supported by Qualcomm |
+| `qcipcmux` | `qcipcpipe.sys`, `qcefspipe.sys` | **Patched** copies of Qualcomm's `qcqmuxpcie.sys` with other channel numbers (`Source/Modem/make_pipe.py`) |
+
 These are test-signed files. Patched files are not official Qualcomm drivers. What was changed, instruction by instruction: [GPU](Source/QualcommGPU/patcher/PATCHES.md), and the scripts in `Source/SoC`.
 
 ## Before you install
 
 - **UEFI:** you need an image built from the current [Mu-Silicium](https://github.com/JopangJovan/Mu-Silicium) (`umiPkg`), which has the matching ACPI tables and bus setup. `Platform/ACPI` is a copy of these tables. The build also needs the UEFI firmware files of this phone: after you have cloned Mu-Silicium with its submodules, copy `Platform/UEFI/Binaries/umi` from here to `Mu-Silicium/Binaries/umi`. With an older UEFI image, touch, vibration, battery, sensors and GPU will not work.
-- **Video firmware:** `Drivers/GPU/qcvss8280.mbn` is not included. It is the `venus` firmware of your own phone (modem partition, `/dev/block/by-name/modem`, folder `image`): join `venus.mdt` and `venus.b*` with `Source/QualcommGPU/build/join_mdt.py`. The driver catalog only accepts the same firmware version (SHA-256 `d401a204799ab10a3f13ac1bf01ed4116f88cb6d845e4f8acce070f2778e9102`).
-- **Audio Firmware**: Copy your phone's stock ADSP firmware (`adsp.mdt`, `adsp.b00`..`adsp.b18`) and CS35L41 firmware/calibration (`cs35l41-dsp1-spk-prot-revb2.wmfw`, `cs35l41-dsp1-spk-prot-revb2.bin`, `cs35l41-dsp1-spk-prot-RCV-revb2.bin`, `cs35l41_cal.bin`, `cs35l41_cal_right.bin`) to `C:\Windows\System32\drivers\umi-audio\`.
-- **Sensor Firmware & Registry**: Copy your phone's stock SLPI firmware (`slpi.mdt`, `slpi.b00`..`slpi.b19`) to `C:\Windows\System32\drivers\umi-sensors\` and your phone's `/mnt/vendor/persist/sensors/` + `/vendor/etc/sensors/sns_reg_config` + `/vendor/etc/sensors/config/*.json` to `C:\Windows\System32\drivers\umi-sensors\persist_sensors\`.
-- **Haptics Firmware**: Copy `Firmware/haptics/aw8697_haptic.bin` to `C:\Windows\System32\drivers\umi-haptics\aw8697_haptic.bin`.
+- **Firmware is included:** every driver package brings the firmware it needs (video, sound DSP, amplifiers, sensor DSP, vibration, modem radio files, Wi-Fi, Bluetooth), and Windows copies it when it installs the driver. It comes from Xiaomi's firmware for the Mi 10 (`umi`) and belongs to its owners. Do not use it on another model.
+- **Calibration is not included, because it is different on every phone:**
+  - Speakers: `cs35l41_cal.bin` and `cs35l41_cal_right.bin` go to `C:\Windows\System32\drivers\umi-audio\`. Without them the driver uses a default value.
+  - Sensors: copy your phone's `/mnt/vendor/persist/sensors/` + `/vendor/etc/sensors/sns_reg_config` + `/vendor/etc/sensors/config/*.json` to `C:\Windows\System32\drivers\umi-sensors\persist_sensors\`. The sensors have not been tested without these files.
+- **Modem and GPS (optional, not done by `install-all.bat`)**: the modem stays off until you allow it. If it runs in a Windows without these drivers, the phone resets after about a minute, so keep this order. These steps come from our own phone and have not been repeated on a fresh Windows:
+  1. Create an empty file `umi-modem.install` on the EFI partition (the one with `UMI_ESP_TARGET.TAG`) and restart: Windows sees the modem, but it does not run yet.
+  2. Install all packages in `Drivers\Modem` with `pnputil /add-driver <inf> /install`.
+  3. Delete `umi-modem.install`, create an empty file `umi-modem.on` in the same place and restart. To switch the modem off again, delete `umi-modem.on`.
+  - Later, never install or update these packages while the modem runs, the phone can reset. Delete `umi-modem.on` and restart first.
 
 ## Known limits
 
 - The GPU always runs at 587 MHz, and a GPU hang ends in a blue screen.
+- After a restart within about 100 seconds of the start, the GPU stays off once: its driver only counts a start as good after 60 seconds. `sc config QCDX start= demand` and a restart bring it back.
+- The modem is not switched off cleanly when Windows shuts down yet.
 - 32-bit programs still get the unpatched Adreno 690 Direct3D files.
 - AV1 video is decoded by the CPU. There is no hardware encoding.
 - No TPM: it would have to run inside the phone's TrustZone, which only accepts firmware signed by Xiaomi, and Xiaomi's firmware has none.
@@ -120,8 +136,10 @@ These are test-signed files. Patched files are not official Qualcomm drivers. Wh
 |---|---|
 | `Source/QualcommGPU` | GPU patches (list, patcher script), our display and power code, test programs |
 | `Source/SoC` | Patch and build scripts of the Qualcomm SoC drivers |
-| `Source/Audio`, `Battery`, `Bluetooth`, `Haptics`, `Sensors`, `Touch` | Our own drivers |
+| `Source/Audio`, `Battery`, `Bluetooth`, `Haptics`, `Modem`, `Sensors`, `Touch` | Our own drivers |
 | `Source/GPU`, `Source/Buttons` | Old drivers, no longer used |
+
+`Source/add_firmware.py` puts the firmware into the driver packages.
 
 The build scripts are published as they are and expect our build folder layout.
 

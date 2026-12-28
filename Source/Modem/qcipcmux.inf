@@ -1,0 +1,103 @@
+; IPC router transport for an external SDX55 modem, used under the unmodified QmuxMdm driver.
+; UMI project. Not made or supported by Qualcomm.
+[Version]
+Signature="$WINDOWS NT$"
+Class=Extension
+ClassGuid={e2f84ce7-8efa-411c-aa69-97454ca4cb57}
+ExtensionId={4B0E6E1B-6B7E-4C53-9E61-5C2A0C7E55D5}
+Provider=%Provider%
+DriverVer=12/28/2026,1.0.0.29
+CatalogFile=qcipcmux.cat
+PnpLockdown=1
+
+[Manufacturer]
+%Provider%=Models,NTARM64.10.0...17763
+
+[Models.NTARM64.10.0...17763]
+%Desc%=Install,{3a4d657c-0a42-4501-9627-ba1b76ffc39d}\QcQmux_MSFT_AR
+
+[DestinationDirs]
+Files=13
+;@DestinationDirs
+
+[SourceDisksNames]
+1=%Disk%
+
+[SourceDisksFiles]
+qcipcmux.sys=1
+qcipcpipe.sys=1
+qcmdmefs.sys=1
+qcefspipe.sys=1
+;@SourceDisksFiles
+
+[Files]
+qcipcmux.sys
+qcipcpipe.sys
+qcmdmefs.sys
+qcefspipe.sys
+
+[Install.NT]
+CopyFiles=Files
+;@CopyFiles
+
+; bottom first: pipe 10/11 with the answer to the modem's file system save, MHI pipe (channels 20/21), then the QMUX translation. Appended after Qualcomm's QmuxPcie (channels 14/15), which
+; stays: Windows cannot configure the device if it is deleted here (error 0xD) and reinstalls it again and again.
+[Install.NT.HW]
+AddReg=Filters
+
+[Filters]
+HKR,,"LowerFilters",0x00010008,"QcEfsPipe"
+HKR,,"LowerFilters",0x00010008,"QcMdmEfs"
+HKR,,"LowerFilters",0x00010008,"QcIpcPipe"
+HKR,,"LowerFilters",0x00010008,"QcIpcMux"
+; keep the modem awake: it does not survive a wake-up from D3 on this phone yet
+HKR,"WDF","IdleInWorkingState",0x00010001,0
+
+[Install.NT.Services]
+AddService=QcEfsPipe,,EfsPipe
+AddService=QcMdmEfs,,Efs
+AddService=QcIpcPipe,,Pipe
+AddService=QcIpcMux,,Mux
+
+[Pipe]
+DisplayName=%PipeDesc%
+ServiceType=1
+StartType=3
+ErrorControl=1
+ServiceBinary=%13%\qcipcpipe.sys
+AddReg=PipeReg
+
+[EfsPipe]
+DisplayName=%EfsPipeDesc%
+ServiceType=1
+StartType=3
+ErrorControl=1
+ServiceBinary=%13%\qcefspipe.sys
+AddReg=PipeReg
+
+[Efs]
+DisplayName=%EfsDesc%
+ServiceType=1
+StartType=3
+ErrorControl=1
+ServiceBinary=%13%\qcmdmefs.sys
+
+[PipeReg]
+HKR,Parameters,CancelTimeout,0x00010001,5
+
+[Mux]
+DisplayName=%Desc%
+ServiceType=1
+StartType=3
+ErrorControl=1
+ServiceBinary=%13%\qcipcmux.sys
+
+; Never match PCI\VEN_17CB&DEV_0306 here: a (re)install restarts MhiHost on the running modem and the phone resets.
+
+[Strings]
+Provider="UMI development"
+Desc="SDX55 IPC Router Transport"
+PipeDesc="SDX55 MHI Pipe (IPC Router)"
+EfsPipeDesc="SDX55 MHI Pipe (File System)"
+EfsDesc="SDX55 File System Service"
+Disk="SDX55 IPC Router Transport Package"

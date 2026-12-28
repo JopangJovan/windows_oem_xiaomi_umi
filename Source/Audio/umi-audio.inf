@@ -3,7 +3,7 @@ Signature="$WINDOWS NT$"
 Class=MEDIA
 ClassGUID={4d36e96c-e325-11ce-bfc1-08002be10318}
 Provider=%Mfg%
-DriverVer=12/28/2026,0.2.0.0
+DriverVer=12/28/2026,0.2.0.2
 CatalogFile=umi-audio.cat
 PnpLockdown=1
 
@@ -12,9 +12,11 @@ PnpLockdown=1
 
 [SourceDisksFiles]
 umi-audio.sys=1
+;@SourceDisksFiles
 
 [DestinationDirs]
 DefaultDestDir=12
+;@DestinationDirs
 
 [Manufacturer]
 %Mfg%=UmiAudio,NTARM64
@@ -26,6 +28,7 @@ DefaultDestDir=12
 Include=ks.inf,wdmaudio.inf
 Needs=KS.Registration,WDMAUDIO.Registration
 CopyFiles=UmiAudio_CopyFiles
+;@CopyFiles
 AddReg=UmiAudio_AddReg
 
 [UmiAudio_Install.Interfaces]

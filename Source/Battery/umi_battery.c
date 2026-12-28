@@ -168,8 +168,11 @@ typedef struct _BATT_CTX {
     UCHAR           PdTries;
     UCHAR           ApsdTries;      /* detection runs started for this plug-in */
     UCHAR           ApsdWait;       /* polls left until the running detection is started again */
-    UCHAR           WlsStep;        /* wireless: 0 = off, 1..3 = steps of the input current */
-    UCHAR           LastPort[4];
+    UCHAR           WlsStep;        /* wireless: 0 = off, else input current / 50 mA */
+    BOOLEAN         WlsDone;
+    UCHAR           WlsBad;
+    UCHAR           LastPort[3];
+    ULONG           PlugTicks;
     ULONG           PdVoltageMv;
     ULONG           PdCurrentMa;
     UCHAR           PdMsgId;
@@ -347,7 +350,7 @@ static void Smb5InitHw(PBATT_CTX c)
         SpmiUpdateBits(c, c->ApidUsbin, c->WrUsbin, REG_USBIN_ICL_OPT, 0x01, 0x01);      /* USBIN_MODE_CHG */
         SpmiUpdateBits(c, c->ApidUsbin, c->WrUsbin, REG_USBIN_CMD_ICL_OVR, 0x01, 0x00);  /* clear ICL_OVERRIDE */
         SpmiUpdateBits(c, c->ApidUsbin, c->WrUsbin, REG_USBIN_LOAD_CFG, 0x10, 0x00);     /* clear ICL_OVR_AFTER_APSD */
-        SpmiUpdateBits(c, c->ApidUsbin, c->WrUsbin, REG_USBIN_AICL_OPT, 0x9C, 0x9C);     /* AICL_EN + periodic */
+        SpmiUpdateBits(c, c->ApidUsbin, c->WrUsbin, REG_USBIN_AICL_OPT, 0x9C, 0x1C);     /* AICL_EN + periodic, no suspend on collapse (Mi 10 device tree) */
     }
     if (c->WrMisc) {
         SpmiUpdateBits(c, c->ApidMisc, c->WrMisc, REG_MISC_AICL_RERUN, 0x03, 0x00);
@@ -421,36 +424,125 @@ static void Smb5ConfigurePluggedInLocked(PBATT_CTX c)
             apsd_st, apsd_res, (ULONG)icl_raw * 50u, c->PdActive ? 1u : 0u);
 }
 
+/* ---- Charger input, measured by the PM8150B's ADC (peripheral 0x3100, Linux qcom-spmi-adc5.c) ---- */
+#define PPID_PM8150B_VADC   0x231u
+#define ADC_CH_USB_IN_I     0x07u   /* 0.2 V per A */
+#define ADC_CH_MID_CHG      0x1Eu   /* input voltage behind the input switch, divided by 6 (Android uses it for the PM8150B) */
+
+static void PdSleepMs(ULONG ms);
+
+static BOOLEAN AdcReadUv(PBATT_CTX c, UCHAR ch, ULONG *uv)
+{
+    const USHORT a = PPID_PM8150B_VADC;
+    UCHAR st = 0, d[2] = {0, 0};
+    if (!NT_SUCCESS(SpmiWriteByte(a, 0x42, 0x28))) return FALSE;  /* absolute calibration, decimation 840 */
+    SpmiWriteByte(a, 0x43, 0x84);                                 /* average of 16 */
+    SpmiWriteByte(a, 0x44, ch);
+    SpmiWriteByte(a, 0x45, 0x02);                                 /* settle 200 us */
+    SpmiWriteByte(a, 0x46, 0x80);                                 /* on */
+    SpmiWriteByte(a, 0x47, 0x80);                                 /* convert */
+    for (ULONG t = 0; t < 40u; t++) {
+        PdSleepMs(2);
+        if (!NT_SUCCESS(SpmiReadByte(c, a, 0x08, &st))) return FALSE;
+        if ((st & 3u) == 1u) {
+            if (!NT_SUCCESS(SpmiReadBurst(c, a, 0x50, d, 2))) return FALSE;
+            ULONG code = (ULONG)d[0] | ((ULONG)d[1] << 8);
+            if (code == 0x8000u) return FALSE;
+            if (code > 0x70E4u + 0x800u) code = 0;                /* small negative */
+            *uv = (ULONG)(((ULONGLONG)code * 1875000ULL) / 0x70E4u);
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+/* Input voltage (mV) and current (mA, mean of four) */
+static BOOLEAN MeasureInput(PBATT_CTX c, ULONG *mv, ULONG *ma)
+{
+    ULONG v = 0, i = 0, sum = 0;
+    if (!AdcReadUv(c, ADC_CH_MID_CHG, &v)) return FALSE;
+    for (ULONG n = 0; n < 4u; n++) {
+        if (!AdcReadUv(c, ADC_CH_USB_IN_I, &i)) return FALSE;
+        sum += i;
+    }
+    *mv = v * 6u / 1000u;
+    *ma = sum / 800u;
+    return TRUE;
+}
+
+static void LogInputLocked(PBATT_CTX c, const char *what, LONG batt_ma, UCHAR st1)
+{
+    ULONG mv = 0, ma = 0;
+    UCHAR icl = 0, aicl = 0, path = 0;
+    BOOLEAN ok = MeasureInput(c, &mv, &ma);
+    SpmiReadByte(c, c->ApidDcdc, 0x08, &icl);                     /* input limit in effect, 50 mA units */
+    SpmiReadByte(c, c->ApidDcdc, 0x0A, &aicl);
+    SpmiReadByte(c, c->ApidDcdc, REG_DCDC_POWER_PATH, &path);
+    BattLog("in: %s %umV %umA = %umW%s (limit %umA aicl=%02x path=%02x) battery %dmA chg=%02x\n",
+            what, mv, ma, mv * ma / 1000u, ok ? "" : " NOT MEASURED", (ULONG)icl * 50u, aicl, path, -batt_ma, st1);
+}
+
 /* ---- Wireless charging ----
- * The Mi 10's wireless receiver starts by itself on a pad and feeds the USB input of the charger (Android: mi,wireless-by-usbin).
- * It must be loaded slowly: 250 -> 500 -> 800 mA, one step per poll (Android: BPP_DEFAULT_CURRENT). No charger detection and no
- * USB-PD here, there is no cable. More than about 4 W needs the receiver's own I2C protocol and is not done. */
+ * The Mi 10's wireless receiver starts by itself on a pad and feeds the USB input of the charger (Android: mi,wireless-by-usbin)
+ * with 5 to 6.5 V. It must be loaded slowly: 50 mA more per poll, up to 800 mA (Android: BPP_DEFAULT_CURRENT). Every step is checked;
+ * when the voltage sags or the charger stalls, the input is restarted 100 mA lower and stays there. No charger detection and no USB-PD
+ * here, there is no cable. More than about 4 W needs the receiver's own I2C protocol and is not done. */
+#define WLS_MAX_STEP   16u       /* 800 mA in 50 mA steps */
+#define WLS_MIN_MV     5200u     /* Android backs off below this */
 static void WirelessLocked(PBATT_CTX c, BOOLEAN present)
 {
-    static const UCHAR icl[3] = { 5, 10, 16 }; /* 50 mA units */
     if (!c->WrUsbin) return;
     if (!present) {
         if (c->WlsStep) {
             SpmiUpdateBits(c, c->ApidUsbin, c->WrUsbin, REG_USBIN_CMD_ICL_OVR, 0x01, 0x00);
+            SpmiUpdateBits(c, c->ApidUsbin, c->WrUsbin, REG_USBIN_CMD_IL, 0x01, 0x00);
             SpmiUpdateBits(c, c->ApidUsbin, c->WrUsbin, REG_USBIN_LOAD_CFG, 0x10, 0x00);
+            SpmiWriteByte(c->WrUsbin, REG_USBIN_ADAPTER_ALLOW, 0x03);
             c->WlsStep = 0;
+            c->WlsDone = FALSE;
             c->ApsdConfigured = FALSE;
             BattLog("wls: wireless power gone\n");
         }
         return;
     }
-    if (c->WlsStep >= 3u) return;
     if (!c->WlsStep) {
-        SpmiWriteByte(c->WrUsbin, REG_USBIN_ADAPTER_ALLOW, 0x03);
+        SpmiWriteByte(c->WrUsbin, REG_USBIN_ADAPTER_ALLOW, 0x0C);                          /* any voltage from 5 to 12 V */
         SpmiUpdateBits(c, c->ApidUsbin, c->WrUsbin, REG_USBIN_ICL_OPT, 0x01, 0x01);
-        SpmiUpdateBits(c, c->ApidUsbin, c->WrUsbin, REG_USBIN_LOAD_CFG, 0x10, 0x10);   /* Android: SW_OVERRIDE_NO_CC_MODE */
+        SpmiUpdateBits(c, c->ApidUsbin, c->WrUsbin, REG_USBIN_CMD_ICL_OVR, 0x01, 0x01);    /* Android: SW_OVERRIDE_NO_CC_MODE */
+        SpmiUpdateBits(c, c->ApidUsbin, c->WrUsbin, REG_USBIN_LOAD_CFG, 0x10, 0x10);
         if (c->WrChg) SpmiUpdateBits(c, c->ApidChg, c->WrChg, REG_CHG_ENABLE_CMD, 0x01, 0x01);
+        c->WlsStep = 2;
+        c->WlsBad = 0;
+    } else {
+        ULONG mv = 0, ma = 0;
+        UCHAR aicl = 0;
+        if (!MeasureInput(c, &mv, &ma)) return;
+        SpmiReadByte(c, c->ApidDcdc, 0x0A, &aicl);
+        BOOLEAN stalled = (ma < 20u && !(aicl & 0x01u));                                   /* no current and AICL not finished */
+        if (stalled || mv < WLS_MIN_MV) {
+            /* While climbing one bad reading is enough, later it takes three in a row */
+            if (c->WlsDone && ++c->WlsBad < 3u) return;
+            c->WlsBad = 0;
+            c->WlsStep = (UCHAR)(c->WlsStep > 4u ? c->WlsStep - 2u : 2u);
+            c->WlsDone = TRUE;
+            BattLog("wls: %s at %umV %umA, input restarted with %umA\n", stalled ? "stalled" : "voltage too low", mv, ma, (ULONG)c->WlsStep * 50u);
+            SpmiUpdateBits(c, c->ApidUsbin, c->WrUsbin, REG_USBIN_CMD_IL, 0x01, 0x01);
+            PdSleepMs(100);
+        } else {
+            c->WlsBad = 0;
+            if (c->WlsDone) return;
+            if (c->WlsStep >= WLS_MAX_STEP) {
+                c->WlsDone = TRUE;
+                BattLog("wls: full input current reached (%umV %umA)\n", mv, ma);
+                return;
+            }
+            c->WlsStep++;
+        }
     }
-    SpmiWriteByte(c->WrUsbin, REG_USBIN_ICL_CFG, icl[c->WlsStep]);
-    SpmiUpdateBits(c, c->ApidUsbin, c->WrUsbin, REG_USBIN_CMD_ICL_OVR, 0x01, 0x01);
+    SpmiWriteByte(c->WrUsbin, REG_USBIN_ICL_CFG, c->WlsStep);                              /* 50 mA units */
     SpmiUpdateBits(c, c->ApidUsbin, c->WrUsbin, REG_USBIN_CMD_IL, 0x01, 0x00);
-    BattLog("wls: wireless power, ICL=%umA\n", (ULONG)icl[c->WlsStep] * 50u);
-    c->WlsStep++;
+    if (c->WrMisc) SpmiUpdateBits(c, c->ApidMisc, c->WrMisc, 0x44, 0x01, 0x01);            /* RERUN_AICL: use the new limit */
+    if (!c->WlsDone) BattLog("wls: wireless power, ICL=%umA\n", (ULONG)c->WlsStep * 50u);
 }
 
 /* ---- PM8150B USB-PD 2.0/3.0 Sink Negotiation (up to 9V @ 3A = 27W) ---- */
@@ -885,8 +977,9 @@ static BOOLEAN ReadHardwareSampleLocked(PBATT_CTX c, UMI_BATT_SAMPLE *out)
     UCHAR dcin = 0;
     SpmiReadByte(c, PPID_PM8150B_DCIN, REG_DCIN_INT_RT_STS, &dcin);
     BOOLEAN wls = (got_usb && s.UsbOnline && (dcin & 0x40u) && !(tc_misc & 0x01u));
-    if (usbin != c->LastPort[0] || dcin != c->LastPort[1] || tc_misc != c->LastPort[2]) {
-        c->LastPort[0] = usbin; c->LastPort[1] = dcin; c->LastPort[2] = tc_misc;
+    if ((usbin & 0x10u) != c->LastPort[0] || (dcin & 0x40u) != c->LastPort[1] || (tc_misc & 0x01u) != c->LastPort[2]) {
+        c->LastPort[0] = usbin & 0x10u; c->LastPort[1] = dcin & 0x40u; c->LastPort[2] = tc_misc & 0x01u;
+        c->PlugTicks = 0;
         BattLog("port: usbin=%02x dcin=%02x cc=%02x\n", usbin, dcin, tc_misc);
     }
     if (got_usb)
@@ -897,7 +990,8 @@ static BOOLEAN ReadHardwareSampleLocked(PBATT_CTX c, UMI_BATT_SAMPLE *out)
             if (!wls) {
                 if (!c->PrevUsbOnline || !c->ApsdConfigured)
                     Smb5ConfigurePluggedInLocked(c);
-                if (!c->PrevUsbOnline || !c->PdAttempted)
+                /* Not with the first sample: the negotiation takes up to 11 s and Windows waits for this device then. */
+                if (c->Sample.Valid && (!c->PrevUsbOnline || !c->PdAttempted))
                     UsbPdNegotiateLocked(c);
             }
             s.PowerState = BATTERY_POWER_ON_LINE;
@@ -934,6 +1028,11 @@ static BOOLEAN ReadHardwareSampleLocked(PBATT_CTX c, UMI_BATT_SAMPLE *out)
 
     if ((s.PowerState & BATTERY_DISCHARGING) && s.SocPercent <= 5u)
         s.PowerState |= BATTERY_CRITICAL;
+
+    /* What really comes in: every second in the first half minute after a change, then every 15 s */
+    if (s.UsbOnline && (c->PlugTicks < 30u || (c->PlugTicks % 15u) == 0))
+        LogInputLocked(c, wls ? "wireless" : "cable", s.CurrentMa, s.ChgStat1);
+    c->PlugTicks++;
 
     if (cur_ok) {
         if ((s.PowerState & BATTERY_DISCHARGING) && s.RateMw > 0) s.RateMw = 0;
@@ -1037,7 +1136,15 @@ static NTSTATUS BattQueryStatus(_In_ PVOID Context, _In_ ULONG BatteryTag, _Out_
     if (BatteryTag != 1) return STATUS_NO_SUCH_DEVICE;
 
     UMI_BATT_SAMPLE s;
-    KeWaitForSingleObject(&c->Lock, Executive, KernelMode, FALSE, NULL);
+    LARGE_INTEGER to; to.QuadPart = -500 * 10000LL;
+    if (KeWaitForSingleObject(&c->Lock, Executive, KernelMode, FALSE, c->Sample.Valid ? &to : NULL) == STATUS_TIMEOUT) {
+        s = c->Sample;                      /* busy with the charger: the last values */
+        BatteryStatus->PowerState = s.PowerState;
+        BatteryStatus->Capacity = s.CapacityMwh;
+        BatteryStatus->Voltage = s.VoltageMv;
+        BatteryStatus->Rate = s.RateMw;
+        return STATUS_SUCCESS;
+    }
     ULONGLONG now = KeQueryInterruptTime();
     if (!c->Sample.Valid || (now - c->Sample.Timestamp100ns) >= 5000000ULL) {
         if (ReadHardwareSampleLocked(c, &s)) c->Sample = s;
@@ -1144,7 +1251,7 @@ NTSTATUS BattPrepareHardware(_In_ WDFDEVICE Device, _In_ WDFCMRESLIST Raw, _In_ 
     UNREFERENCED_PARAMETER(Tr);
     PBATT_CTX c = GetBattCtx(Device);
     BattLogInit();
-    BattLog("=== UMI Battery KMDF v1.2.0.0 (USB-PD Sink + Ext 5V Boost GPIO12 + OTG + VCONN) PrepareHardware ===\n");
+    BattLog("=== UMI Battery KMDF v1.2.0.4 (USB-PD Sink + Ext 5V Boost GPIO12 + OTG + VCONN) PrepareHardware ===\n");
 
     NTSTATUS st = SpmiInit(c);
     if (!NT_SUCCESS(st)) {

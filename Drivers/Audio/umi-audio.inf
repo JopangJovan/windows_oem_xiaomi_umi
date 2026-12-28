@@ -3,7 +3,7 @@ Signature="$WINDOWS NT$"
 Class=MEDIA
 ClassGUID={4d36e96c-e325-11ce-bfc1-08002be10318}
 Provider=%Mfg%
-DriverVer=12/28/2026,0.2.0.0
+DriverVer=12/28/2026,0.2.0.2
 CatalogFile=umi-audio.cat
 PnpLockdown=1
 
@@ -12,9 +12,33 @@ PnpLockdown=1
 
 [SourceDisksFiles]
 umi-audio.sys=1
+"adsp.b00"=1,fw
+"adsp.b01"=1,fw
+"adsp.b02"=1,fw
+"adsp.b03"=1,fw
+"adsp.b04"=1,fw
+"adsp.b05"=1,fw
+"adsp.b06"=1,fw
+"adsp.b07"=1,fw
+"adsp.b08"=1,fw
+"adsp.b09"=1,fw
+"adsp.b10"=1,fw
+"adsp.b11"=1,fw
+"adsp.b12"=1,fw
+"adsp.b13"=1,fw
+"adsp.b14"=1,fw
+"adsp.b15"=1,fw
+"adsp.b16"=1,fw
+"adsp.b17"=1,fw
+"adsp.b18"=1,fw
+"adsp.mdt"=1,fw
+"cs35l41-dsp1-spk-prot-RCV-revb2.bin"=1,fw
+"cs35l41-dsp1-spk-prot-revb2.bin"=1,fw
+"cs35l41-dsp1-spk-prot-revb2.wmfw"=1,fw
 
 [DestinationDirs]
 DefaultDestDir=12
+Firmware0=12,"umi-audio"
 
 [Manufacturer]
 %Mfg%=UmiAudio,NTARM64
@@ -26,6 +50,7 @@ DefaultDestDir=12
 Include=ks.inf,wdmaudio.inf
 Needs=KS.Registration,WDMAUDIO.Registration
 CopyFiles=UmiAudio_CopyFiles
+CopyFiles=Firmware0
 AddReg=UmiAudio_AddReg
 
 [UmiAudio_Install.Interfaces]
@@ -84,3 +109,28 @@ KSCATEGORY_REALTIME="{EB115FFC-10C8-4964-831D-6DCB02E6F23F}"
 KSCATEGORY_TOPOLOGY="{DDA54A40-1E4C-11D1-A050-405705C10000}"
 KSNAME_Wave="Wave"
 KSNAME_Topology="Topology"
+
+[Firmware0]
+"adsp.b00"
+"adsp.b01"
+"adsp.b02"
+"adsp.b03"
+"adsp.b04"
+"adsp.b05"
+"adsp.b06"
+"adsp.b07"
+"adsp.b08"
+"adsp.b09"
+"adsp.b10"
+"adsp.b11"
+"adsp.b12"
+"adsp.b13"
+"adsp.b14"
+"adsp.b15"
+"adsp.b16"
+"adsp.b17"
+"adsp.b18"
+"adsp.mdt"
+"cs35l41-dsp1-spk-prot-RCV-revb2.bin"
+"cs35l41-dsp1-spk-prot-revb2.bin"
+"cs35l41-dsp1-spk-prot-revb2.wmfw"

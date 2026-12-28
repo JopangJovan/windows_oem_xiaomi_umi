@@ -3,7 +3,7 @@ Signature="$WINDOWS NT$"
 Class=System
 ClassGuid={4d36e97d-e325-11ce-bfc1-08002be10318}
 Provider=%Provider%
-DriverVer=12/27/2026,1.2.0.0
+DriverVer=12/27/2026,1.2.0.1
 CatalogFile=umi-haptics.cat
 PnpLockdown=1
 
@@ -15,15 +15,18 @@ PnpLockdown=1
 
 [DestinationDirs]
 Files=13
+;@DestinationDirs
 
 [SourceDisksNames]
 1=%Disk%
 
 [SourceDisksFiles]
 umi-haptics.sys=1
+;@SourceDisksFiles
 
 [Install.NT]
 CopyFiles=Files
+;@CopyFiles
 
 [Files]
 umi-haptics.sys

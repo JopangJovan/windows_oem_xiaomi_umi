@@ -6,17 +6,18 @@
   VERSION_STRING                 = 1.0
 
 [Binaries]
-  ASL|DSDT.umi-kona-v15.aml
-  ASL|Common/SSDT.aml
-  ASL|APIC.pcie-wlan.aml
+  ASL|DSDT.umi-kona-v16.aml
+  ASL|SSDT.aml
+  ASL|APIC.pcie-modem.aml
   ASL|Kona/CSRT.aml
   ASL|Kona/DBG2.aml
   ASL|Kona/FACP.aml
   ASL|Kona/GTDT.aml
-  ASL|IORT.pcie-wlan-noncoherent.aml
-  ASL|MCFG.pcie-enumeration.aml
+  ASL|IORT.pcie-modem.aml
+  ASL|MCFG.pcie-modem.aml
   ASL|Kona/PPTT.aml
   ASL|umi-pcie-config.aml
+  ASL|umi-pcie2-config.aml
   ASL|umi-hide.aml
   ASL|umi-soc.aml
   ASL|umi-audio.aml

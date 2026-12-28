@@ -4,10 +4,6 @@ rem Needs test signing (bcdedit /set testsigning on) and a UEFI image with the A
 setlocal
 set D=%~dp0Drivers
 net session >nul 2>&1 || (echo Please run this as administrator. & pause & exit /b 1)
-if not exist "%D%\GPU\qcvss8280.mbn" (
-  echo Drivers\GPU\qcvss8280.mbn is missing. It is the video firmware of your own phone, see README.md.
-  pause & exit /b 1
-)
 if not exist "%D%\GPU\qcdxwsaum.img" (
   echo Unpacking qcdxwsaum.zip...
   tar -xf "%D%\GPU\qcdxwsaum.zip" -C "%D%\GPU" || (echo Unpacking failed. Is there enough free space? & pause & exit /b 1)

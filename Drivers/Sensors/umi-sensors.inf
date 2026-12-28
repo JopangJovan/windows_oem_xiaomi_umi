@@ -5,18 +5,43 @@ Signature   = "$WINDOWS NT$"
 Class       = System
 ClassGuid   = {4D36E97D-E325-11CE-BFC1-08002BE10318}
 Provider    = %MfgName%
-DriverVer   = 12/28/2026,1.2.0.0
+DriverVer   = 12/28/2026,1.2.0.1
 CatalogFile = umi-sensors.cat
 PnpLockdown = 1
 
 [DestinationDirs]
 DefaultDestDir = 12
+Firmware0=12,"umi-sensors"
 
 [SourceDisksNames]
 1 = %DiskName%,,,""
 
 [SourceDisksFiles]
 umi-sensors.sys = 1
+"slpi.b00"=1,fw
+"slpi.b01"=1,fw
+"slpi.b02"=1,fw
+"slpi.b03"=1,fw
+"slpi.b04"=1,fw
+"slpi.b05"=1,fw
+"slpi.b06"=1,fw
+"slpi.b07"=1,fw
+"slpi.b08"=1,fw
+"slpi.b09"=1,fw
+"slpi.b10"=1,fw
+"slpi.b11"=1,fw
+"slpi.b12"=1,fw
+"slpi.b13"=1,fw
+"slpi.b14"=1,fw
+"slpi.b15"=1,fw
+"slpi.b16"=1,fw
+"slpi.b17"=1,fw
+"slpi.b18"=1,fw
+"slpi.b19"=1,fw
+"slpi.b20"=1,fw
+"slpi.mdt"=1,fw
+"slpir.jsn"=1,fw
+"slpius.jsn"=1,fw
 
 [Manufacturer]
 %MfgName% = UmiSns_Models,NTARM64
@@ -26,6 +51,7 @@ umi-sensors.sys = 1
 
 [UmiSns_Install.NT]
 CopyFiles = UmiSns_CopyFiles
+CopyFiles=Firmware0
 
 [UmiSns_CopyFiles]
 umi-sensors.sys
@@ -51,3 +77,29 @@ MfgName           = "Xiaomi Mi 10 Windows Project"
 DiskName          = "Xiaomi Mi 10 Sensors Driver Disk"
 UmiSns.DeviceDesc = "Xiaomi Mi 10 SLPI Sensor Hub (Stage 1)"
 UmiSns.SvcDesc    = "Xiaomi Mi 10 SLPI Sensor Hub Driver"
+
+[Firmware0]
+"slpi.b00"
+"slpi.b01"
+"slpi.b02"
+"slpi.b03"
+"slpi.b04"
+"slpi.b05"
+"slpi.b06"
+"slpi.b07"
+"slpi.b08"
+"slpi.b09"
+"slpi.b10"
+"slpi.b11"
+"slpi.b12"
+"slpi.b13"
+"slpi.b14"
+"slpi.b15"
+"slpi.b16"
+"slpi.b17"
+"slpi.b18"
+"slpi.b19"
+"slpi.b20"
+"slpi.mdt"
+"slpir.jsn"
+"slpius.jsn"
