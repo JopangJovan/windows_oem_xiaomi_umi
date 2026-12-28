@@ -42,7 +42,6 @@ Everything in `Drivers/` is the exact set that runs on the phone (2026-12-28).
 |:------------------------|:----------------------------------------------------------|:------:|
 | 🔉 Audio Speaker         |                                                           | ✅ |
 | 🔉 Handset Speaker       |                                                           | ✅ |
-| 🔉 AUX                   | No headphone jack on this phone                           | ❌ |
 | 🎙️ Internal Top Mic     | One of the two microphones works, not known yet which one | ❔ |
 | 🎙️ Internal Bottom Mic  | One of the two microphones works, not known yet which one | ❔ |
 
@@ -67,6 +66,22 @@ Everything in `Drivers/` is the exact set that runs on the phone (2026-12-28).
 |:----------------------|:------|:------:|
 | 📲 Brightness control  |       | ✅ |
 | 🎆 X64 simulation      |       | ✅ |
+
+#### ✨ Mi 10 specials
+
+| Feature                         | Notes                                            | Status |
+|:--------------------------------|:-------------------------------------------------|:------:|
+| 🧠 NPU (Hexagon 698)             | Runs our test programs, no driver to install yet | ⚠️ |
+| 🖥️ 90 Hz AMOLED                 |                                                  | ✅ |
+| 🎮 DirectX 12                    |                                                  | ✅ |
+| 🎬 H.264 hardware decoding       |                                                  | ✅ |
+| 🎬 H.265 / VP9 hardware decoding | Decoded by the CPU                               | ❌ |
+| 🌈 HDR                           |                                                  | ❌ |
+| 📡 5G                            |                                                  | ❌ |
+| ⚡ USB-PD fast charging          | Untested                                         | ⚠️ |
+| 🔋 Wireless charging             | Untested                                         | ❔ |
+| 🔄 Reverse wireless charging     |                                                  | ❌ |
+| 📺 IR blaster                    |                                                  | ❌ |
 
 The GPU driver (`Drivers/GPU`) is Qualcomm's Adreno 690 driver, patched for the Adreno 650, with our own display code in the same file.
 
