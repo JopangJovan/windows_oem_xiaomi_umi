@@ -74,8 +74,6 @@ Everything in `Drivers/` is the exact set that runs on the phone (2026-12-28).
 | 🧠 NPU (Hexagon 698)             | Runs our test programs, no driver to install yet | ⚠️ |
 | 🖥️ 90 Hz AMOLED                 |                                                  | ✅ |
 | 🎮 DirectX 12                    |                                                  | ✅ |
-| 🎬 H.264 hardware decoding       |                                                  | ✅ |
-| 🎬 H.265 / VP9 hardware decoding | Decoded by the CPU                               | ❌ |
 | 🌈 HDR                           |                                                  | ❌ |
 | 📡 5G                            |                                                  | ❌ |
 | ⚡ USB-PD fast charging          | Untested                                         | ⚠️ |
