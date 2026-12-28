@@ -1,0 +1,11 @@
+.DS_Store
+__pycache__/
+*.obj
+Source/*/out/
+Source/Touch/*.sys
+# this phone's own data and firmware: never publish
+Firmware/slpi/
+Firmware/persist_sensors/
+Drivers/GPU/qcvss8280.mbn
+Drivers/GPU/qcdxwsaum.img
+*.key

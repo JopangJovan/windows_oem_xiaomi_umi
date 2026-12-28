@@ -3,7 +3,7 @@ Signature="$WINDOWS NT$"
 Class=System
 ClassGuid={4d36e97d-e325-11ce-bfc1-08002be10318}
 Provider=%Provider%
-DriverVer=12/27/2026,0.1.0.11
+DriverVer=12/27/2026,1.0.0.0
 CatalogFile=umi-touch.cat
 PnpLockdown=1
 [Manufacturer]
@@ -38,5 +38,5 @@ KmdfService=UmiTouch,Wdf
 KmdfLibraryVersion=1.31
 [Strings]
 Provider="UMI development"
-Device="UMI FTS521 bitbang touchscreen (experimental)"
+Device="Xiaomi Mi 10 Touchscreen (FTS521)"
 Disk="UMI touch package"

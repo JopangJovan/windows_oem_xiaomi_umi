@@ -12,6 +12,8 @@
 static KMUTEX g_log_lock;
 static BOOLEAN g_log_ready = FALSE;
 
+extern "C" void umi_ultra_init(void);
+extern "C" void umi_ultra_exit(void);
 extern "C" void umi_log_init(void)
 {
     KeInitializeMutex(&g_log_lock, 0);
@@ -615,6 +617,7 @@ static NTSTATUS StartDevice(_In_ PDEVICE_OBJECT DeviceObject, _In_ PIRP Irp, _In
         return STATUS_DEVICE_HARDWARE_ERROR;
     }
     umi_mic_open();
+    umi_ultra_init();
 
     PPORT pWavePort = NULL, pTopoPort = NULL, pMicTopoPort = NULL;
     CUmiWaveRT *waveMini = NULL;
@@ -667,6 +670,7 @@ fail:
     if (pWavePort) pWavePort->Release();
     if (pTopoPort) pTopoPort->Release();
     if (pMicTopoPort) pMicTopoPort->Release();
+    umi_ultra_exit();
     umi_mic_close();
     umi_sound_close();
     umi_log("wavert: StartDevice failed st=0x%x\n", (u32)st);
@@ -684,6 +688,7 @@ static NTSTATUS UmiPnpDispatch(_In_ PDEVICE_OBJECT DeviceObject, _In_ PIRP Irp)
     PIO_STACK_LOCATION sl = IoGetCurrentIrpStackLocation(Irp);
     if (sl->MinorFunction == IRP_MN_REMOVE_DEVICE || sl->MinorFunction == IRP_MN_STOP_DEVICE ||
         sl->MinorFunction == IRP_MN_SURPRISE_REMOVAL) {
+        umi_ultra_exit();
         umi_mic_close();
         umi_sound_close();
     }

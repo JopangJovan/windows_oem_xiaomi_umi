@@ -1,0 +1,68 @@
+; QualcommPEP (NikkaGames, MIT) - SM8250 port from DevEslam1/woa-pipa, packaged for Xiaomi Mi 10 (umi).
+; Built with clang + WDK 26100, KMDF 1.31, WPP stubbed (qcpep-build/build.sh).
+; Resource graph comes from the Kona-numbered DSDT PEP0 package methods (DSDT.umi-kona-v3+).
+; CpuPerformanceEnable: CPU speed through the EPSS blocks (epss_transport.c). GpuCxEnable: GPU CX power and clocks at start (umi_gpu_power.c). CPU idle OFF. EnableBugcheck=0 for bring-up.
+; WcnVote/PcieKeepOn/UsbTypecKeepOn/AudioKeepOn are Xiaomi Pad 6 (pipa) board votes: MUST stay 0 on Mi 10
+; (pipa asks PM8150 L2 for 3.1 V; Mi 10 device tree fixes it at 3.072 V, and the phone resets on that vote).
+[Version]
+Signature   = "$WINDOWS NT$"
+Class       = System
+ClassGuid   = {4D36E97D-E325-11CE-BFC1-08002BE10318}
+Provider    = %QC%
+DriverVer   = 12/26/2026,1.0.8250.14
+CatalogFile = qcpep.cat
+PnpLockdown = 1
+
+[DestinationDirs]
+DefaultDestDir = 13
+
+[Manufacturer]
+%QC%=QC,NTARM64.10.0...17763
+
+[QC.NTARM64.10.0...17763]
+%PepDevice.DeviceDesc%=Pep_Device, ACPI\QCOM2519
+
+[Pep_Device.NT]
+CopyFiles=Pep_Device.NT.Copy
+
+[Pep_Device.NT.Copy]
+qcpep.sys
+
+[Pep_Device.NT.Services]
+AddService = qcpep_8480, %SPSVCINST_ASSOCSERVICE%, pep_Service_Inst
+
+[pep_Service_Inst]
+DisplayName     = %pep.SVCDESC%
+ServiceType     = 1
+StartType       = 0
+ErrorControl    = 1
+ServiceBinary   = %13%\qcpep.sys
+LoadOrderGroup  = Base
+AddReg          = PEP_8250_Params
+
+[PEP_8250_Params]
+HKR, Parameters, CpuPerformanceEnable, %REG_DWORD%, 0x1
+HKR, Parameters, GpuCxEnable,          %REG_DWORD%, 0x0
+HKR, Parameters, CpuIdleEnable,        %REG_DWORD%, 0x0
+HKR, Parameters, EnableBugcheck,       %REG_DWORD%, 0x0
+HKR, Parameters, WcnVoteLdo16a,        %REG_DWORD%, 0x0
+HKR, Parameters, PcieKeepOn,           %REG_DWORD%, 0x0
+HKR, Parameters, UsbTypecKeepOn,       %REG_DWORD%, 0x0
+HKR, Parameters, AudioKeepOn,          %REG_DWORD%, 0x0
+HKR, Parameters, TertTdmPinInit,       %REG_DWORD%, 0x0
+HKR, Parameters, VerboseTrace,         %REG_DWORD%, 0x0
+HKR, Parameters, EnableQmpLoadState,   %REG_DWORD%, 0x0
+
+[SourceDisksNames]
+1 = %DiskId1%,,,""
+
+[SourceDisksFiles]
+qcpep.sys = 1,,
+
+[Strings]
+SPSVCINST_ASSOCSERVICE = 0x00000002
+QC                     = "NikkaGames QualcommPEP (Mi 10 build)"
+DiskId1                = "QualcommPEP Disk"
+PepDevice.DeviceDesc   = "Qualcomm Power Engine Plug-in Device (SM8250, QualcommPEP)"
+pep.SVCDESC            = "Qualcomm Power Engine Plug-in Driver (QualcommPEP)"
+REG_DWORD              = 0x00010001

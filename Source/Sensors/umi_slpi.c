@@ -4,7 +4,7 @@
  */
 #include "umi_sensors.h"
 
-#define UMI_ADSP_MEMORY     0x88000000ULL
+#define UMI_ADSP_MEMORY     0x88C00000ULL    /* pil_slpi_mem of Xiaomi's kona.dtsi; 0x87800000-0x88BFFFFF is the CDSP */
 #define UMI_ADSP_SIZE       0x02F00000u /* 47 MiB */
 #define PAS_ADSP            12u
 
@@ -942,7 +942,7 @@ BOOLEAN umi_slpi_start(void)
     umi_log("slpi: PAS_MEM_SETUP rc=%d ans=0x%llx (size=0x%x)\n", rc, ans, img_sz);
     if (rc != 0 || ans != 0) { umi_free_fw(mdt); return FALSE; }
 
-    /* 3. Load ELF segments into 0x88000000 */
+    /* 3. Load ELF segments */
     volatile u8 *dsp_mem = (volatile u8 *)umi_map_io(UMI_ADSP_MEMORY, img_sz, TRUE);
     if (!dsp_mem) { umi_free_fw(mdt); return FALSE; }
     for (u32 i = 0; i < phnum; i++) {
@@ -971,7 +971,7 @@ BOOLEAN umi_slpi_start(void)
     umi_dsb();
     umi_unmap_io((void *)dsp_mem, img_sz);
     umi_free_fw(mdt);
-    umi_log("slpi: all ELF segments loaded into 0x88000000\n");
+    umi_log("slpi: all ELF segments loaded into 0x88C00000\n");
 
     /* 4. Prepare SMEM SMP2P + GLINK host queue */
     u32 part = smem_partition(SMEM_US, SMEM_ADSP, NULL, NULL);

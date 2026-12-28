@@ -4,6 +4,9 @@
 #include "umi_sensors.h"
 #include <wdf.h>
 
+void umi_board_start(WDFDEVICE dev, WDFCMRESLIST trans);
+void umi_board_stop(void);
+
 static HANDLE g_LogHandle = NULL;
 
 void umi_log_init(void)
@@ -152,12 +155,12 @@ static NTSTATUS EvtDevicePrepareHardware(WDFDEVICE Device, WDFCMRESLIST Raw, WDF
 {
     UNREFERENCED_PARAMETER(Device);
     UNREFERENCED_PARAMETER(Raw);
-    UNREFERENCED_PARAMETER(Translated);
 
     umi_log_init();
     umi_log("=== umi-sensors.sys v1.0.0.14 PrepareHardware (SLPI + FastRPC + QMI + 6-Sensor HUTRR39 + Mag & Compass) ===\n");
 
     umi_hid_init(Device);
+    umi_board_start(Device, Translated);
 
     g_StopThread = FALSE;
     HANDLE hThread = NULL;
@@ -181,6 +184,7 @@ static NTSTATUS EvtDeviceReleaseHardware(WDFDEVICE Device, WDFCMRESLIST Translat
         ObDereferenceObject(g_WorkerThread);
         g_WorkerThread = NULL;
     }
+    umi_board_stop();
     umi_hid_stop();
     umi_fastrpc_stop();
     umi_slpi_stop();

@@ -3,6 +3,7 @@
  * Ported from hardware-verified HackiOS UMI implementation.
  */
 #include "umi_hw.h"
+void umi_ultra_rx(const u32 *w, u32 len);
 
 #define UMI_ADSP_MEMORY     0x8BB00000ULL
 #define UMI_ADSP_SIZE       0x02500000u /* 37 MiB */
@@ -558,14 +559,15 @@ static void apr_deliver(const u8 *data, u32 len)
     u32 hlen = ((hdr.field >> 4) & 0xfu) * 4u;
     if (hlen < sizeof(hdr) || hlen > len) return;
     u32 plen = len - hlen;
-    u32 words[64];
+    u32 words[128];
     RtlZeroMemory(words, sizeof(words));
     RtlCopyMemory(words, data + hlen, plen < sizeof(words) ? plen : sizeof(words));
+    if (hdr.opcode == 0x0FF10204u) { umi_ultra_rx(words, plen < sizeof(words) ? plen : (u32)sizeof(words)); return; }
     if (hdr.token != g_apr_waited_token || g_apr_waited_token == 0) {
         UMI_APR_EVENT_FN fn = g_apr_events;
         if (fn && fn(hdr.from_service, hdr.from_port, hdr.opcode, hdr.token, words, plen)) return;
     }
-    RtlCopyMemory(g_apr_answer.words, words, sizeof(words));
+    RtlCopyMemory(g_apr_answer.words, words, sizeof(g_apr_answer.words));
     g_apr_answer.length = plen;
     g_apr_answer.opcode = hdr.opcode;
     g_apr_answer.token  = hdr.token;

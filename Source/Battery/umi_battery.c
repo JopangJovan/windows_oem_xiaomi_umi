@@ -4,23 +4,25 @@
  *
  * Reads PM8150B Gen4 Fuel Gauge (SPMI slave 2, 0x4000/0x4100/0x4200) and
  * manages PM8150B SMB5 Charger replug/APSD/ICL (SPMI slave 2, 0x1000/0x1300/0x1500/0x1600)
- * via the SM8250 SPMI PMIC Arbiter v5. JEITA & voltage safety remain hardware-owned.
+ * through Qualcomm's SPMI bus driver (qcspmi); no direct access to the SPMI registers. JEITA & voltage safety remain hardware-owned.
  */
 #define INITGUID
 #include <ntddk.h>
 #include <ntstrsafe.h>
 #include <wdf.h>
 #include <batclass.h>
-#include "umi_spmi_lock.h"
 
-/* SM8250 SPMI PMIC Arbiter (v5) physical ranges */
-#define SPMI_CORE_PHYS      0x0C440000ULL
-#define SPMI_CORE_SIZE      0x2000UL
-#define SPMI_OWNERS_PHYS    0x0C40A000ULL
-#define SPMI_OWNERS_SIZE    0x1000UL
-#define SPMI_OBS_PHYS       0x0E600000ULL
-#define SPMI_OBS_SIZE       0x10000UL
-#define SPMI_CHNLS_PHYS     0x0C600000ULL
+/* Requests of qcspmi, the same ones qcpmic uses. Address = (sid << 16) | (periph << 8) | reg. */
+#define SPMI_TARGET_NAME    L"\\Device\\Spmi\\SUPERUSER"
+#define IOCTL_SPMI_READ     0x85B5240Cu /* in: SPMI_REQ (12 bytes); out: data */
+#define IOCTL_SPMI_WRITE    0x85B52410u /* in: SPMI_REQ (12 bytes) + data */
+#define IOCTL_SPMI_WRITE_MASKED 0x85B52414u /* in: SPMI_REQ with Length 1, value, mask; out: 1 byte, REQUIRED */
+typedef struct _SPMI_REQ {
+    ULONG Priority;
+    ULONG Address;
+    ULONG Length;
+    UCHAR Data[4];
+} SPMI_REQ;
 #define SPMI_NO_APID        0xFFFFu
 
 /* PM8150B (SPMI Slave ID 2) PPIDs = (sid << 8) | (periph >> 8) */
@@ -132,16 +134,14 @@ typedef struct _BATT_CTX {
     PVOID           ClassData;
     volatile LONG   Running;
 
-    PUCHAR          SpmiCore;
-    PUCHAR          SpmiOwners;
-    PUCHAR          SpmiObs;
-    PUCHAR          WrChg;
-    PUCHAR          WrDcdc;
-    PUCHAR          WrUsbin;
-    PUCHAR          WrTypec;
-    PUCHAR          WrMisc;
-    PUCHAR          WrPdphy;
-    PUCHAR          WrGpio12;
+    PVOID           SystemRequired;
+    USHORT          WrChg;
+    USHORT          WrDcdc;
+    USHORT          WrUsbin;
+    USHORT          WrTypec;
+    USHORT          WrMisc;
+    USHORT          WrPdphy;
+    USHORT          WrGpio12;
 
     USHORT          ApidFgSoc;
     USHORT          ApidFgBat;
@@ -224,143 +224,103 @@ static void BattLog(const char *fmt, ...)
     }
 }
 
-/* ---- SPMI PMIC Arbiter v5 Observer (Atomic Burst Read) + Channel Write ---- */
-static __inline ULONG SpmiReg(PUCHAR base, ULONG off)
-{
-    return READ_REGISTER_ULONG((PULONG)(base + off));
-}
+/* ---- PMIC registers through qcspmi ----
+ * A peripheral is named by its PPID; the Wr* members hold the PPID as well (0 = do not write). PASSIVE_LEVEL. */
+static WDFIOTARGET g_Spmi;
 
-static USHORT SpmiFindApid(PBATT_CTX c, USHORT ppid, ULONG channels, ULONG *out_owner)
+static NTSTATUS SpmiSend(ULONG code, SPMI_REQ *req, ULONG req_len, UCHAR *out, ULONG out_len)
 {
-    USHORT found = SPMI_NO_APID;
-    ULONG best_owner = 0xFF;
-    for (ULONG i = 0; i < channels; i++) {
-        ULONG m = SpmiReg(c->SpmiCore, 0x900 + 4 * i);
-        if (m && ((m >> 8) & 0xFFFu) == ppid) {
-            ULONG owner = SpmiReg(c->SpmiOwners, 0x700 + 4 * i) & 7u;
-            if (found == SPMI_NO_APID || owner == 0) {
-                found = (USHORT)i;
-                best_owner = owner;
-            }
-        }
+    if (!g_Spmi) return STATUS_DEVICE_NOT_READY;
+    WDF_MEMORY_DESCRIPTOR in_md, out_md;
+    WDF_REQUEST_SEND_OPTIONS opt;
+    ULONG_PTR done = 0;
+    WDF_MEMORY_DESCRIPTOR_INIT_BUFFER(&in_md, req, req_len);
+    if (out) WDF_MEMORY_DESCRIPTOR_INIT_BUFFER(&out_md, out, out_len);
+    WDF_REQUEST_SEND_OPTIONS_INIT(&opt, WDF_REQUEST_SEND_OPTION_TIMEOUT);
+    WDF_REQUEST_SEND_OPTIONS_SET_TIMEOUT(&opt, WDF_REL_TIMEOUT_IN_MS(500));
+    NTSTATUS st = STATUS_IO_DEVICE_ERROR;
+    for (int tries = 0; tries < 3; tries++) { /* the arbiter can drop a transaction when the bus is busy */
+        st = WdfIoTargetSendIoctlSynchronously(g_Spmi, NULL, code, &in_md, out ? &out_md : NULL, &opt, &done);
+        if (NT_SUCCESS(st) && out && done != out_len) st = STATUS_IO_DEVICE_ERROR;
+        if (st != STATUS_UNSUCCESSFUL) break;
     }
-    if (out_owner) *out_owner = best_owner;
-    return found;
-}
-
-/* Atomic 1..4 byte burst read through observer channel */
-static NTSTATUS SpmiReadBurstLocked(PBATT_CTX c, USHORT apid, UCHAR reg, UCHAR *out, ULONG count)
-{
-    if (apid == SPMI_NO_APID || apid >= 512 || !c->SpmiObs || count == 0 || count > 4)
-        return STATUS_DEVICE_NOT_READY;
-    PUCHAR ch = c->SpmiObs + 0x80u * apid;
-    for (int tries = 0; tries < 3; tries++) {
-        ULONGLONG limit = KeQueryInterruptTime() + 20000ULL;
-        WRITE_REGISTER_ULONG((PULONG)ch, (1u << 27) | ((ULONG)reg << 4) | ((count - 1u) & 7u));
-        BOOLEAN done = FALSE;
-        ULONG st = 0;
-        do {
-            st = SpmiReg(ch, 8);
-            if (st & 1u) { done = TRUE; break; }
-            KeStallExecutionProcessor(1);
-        } while (KeQueryInterruptTime() < limit);
-        if (!done) return STATUS_IO_TIMEOUT;
-        if (st & 8u) continue; /* STATUS_DROPPED: retry */
-        if (st & 6u) return STATUS_IO_DEVICE_ERROR;
-        ULONG d0 = SpmiReg(ch, 0x18);
-        for (ULONG i = 0; i < count; i++)
-            out[i] = (UCHAR)((d0 >> (8u * i)) & 0xFFu);
-        return STATUS_SUCCESS;
-    }
-    return STATUS_IO_DEVICE_ERROR;
-}
-
-static NTSTATUS SpmiReadBurst(PBATT_CTX c, USHORT apid, UCHAR reg, UCHAR *out, ULONG count)
-{
-    if (!SpmiLockTake()) return STATUS_IO_TIMEOUT;
-    NTSTATUS st = SpmiReadBurstLocked(c, apid, reg, out, count);
-    SpmiLockGive();
     return st;
 }
 
-static NTSTATUS SpmiReadByte(PBATT_CTX c, USHORT apid, UCHAR reg, UCHAR *out)
+static __inline ULONG SpmiAddress(USHORT ppid, UCHAR reg) { return ((ULONG)ppid << 8) | reg; }
+
+/* 1..4 bytes in one bus transaction */
+static NTSTATUS SpmiReadBurst(PBATT_CTX c, USHORT ppid, UCHAR reg, UCHAR *out, ULONG count)
 {
-    return SpmiReadBurst(c, apid, reg, out, 1);
+    UNREFERENCED_PARAMETER(c);
+    if (ppid == SPMI_NO_APID || count == 0 || count > 4) return STATUS_DEVICE_NOT_READY;
+    UCHAR data[4] = {0, 0, 0, 0};
+    SPMI_REQ req = { 0, SpmiAddress(ppid, reg), count, {0, 0, 0, 0} };
+    NTSTATUS st = SpmiSend(IOCTL_SPMI_READ, &req, FIELD_OFFSET(SPMI_REQ, Data), data, count);
+    if (NT_SUCCESS(st)) RtlCopyMemory(out, data, count);
+    return st;
 }
 
-static NTSTATUS SpmiReadBytes(PBATT_CTX c, USHORT apid, UCHAR reg, UCHAR *out, ULONG len)
+static NTSTATUS SpmiReadByte(PBATT_CTX c, USHORT ppid, UCHAR reg, UCHAR *out)
+{
+    return SpmiReadBurst(c, ppid, reg, out, 1);
+}
+
+static NTSTATUS SpmiReadBytes(PBATT_CTX c, USHORT ppid, UCHAR reg, UCHAR *out, ULONG len)
 {
     ULONG off = 0;
     while (off < len) {
         ULONG chunk = (len - off > 4u) ? 4u : (len - off);
-        NTSTATUS st = SpmiReadBurst(c, apid, (UCHAR)(reg + off), out + off, chunk);
+        NTSTATUS st = SpmiReadBurst(c, ppid, (UCHAR)(reg + off), out + off, chunk);
         if (!NT_SUCCESS(st)) return st;
         off += chunk;
     }
     return STATUS_SUCCESS;
 }
 
-static NTSTATUS SpmiWriteByteLocked(PUCHAR wr_ch, UCHAR reg, UCHAR val)
+static NTSTATUS SpmiWriteByte(USHORT ppid, UCHAR reg, UCHAR val)
 {
-    if (!wr_ch) return STATUS_DEVICE_NOT_READY;
-    for (int tries = 0; tries < 3; tries++) {
-        ULONGLONG limit = KeQueryInterruptTime() + 20000ULL;
-        WRITE_REGISTER_ULONG((PULONG)(wr_ch + 0x10), (ULONG)val);
-        WRITE_REGISTER_ULONG((PULONG)(wr_ch + 0x00), (0u << 27) | ((ULONG)reg << 4));
-        BOOLEAN done = FALSE;
-        ULONG st = 0;
-        do {
-            st = SpmiReg(wr_ch, 8);
-            if (st & 1u) { done = TRUE; break; }
-            KeStallExecutionProcessor(1);
-        } while (KeQueryInterruptTime() < limit);
-        if (!done) return STATUS_IO_TIMEOUT;
-        if (st & 8u) continue; /* DROPPED: retry */
-        if (st & 6u) return STATUS_IO_DEVICE_ERROR;
-        return STATUS_SUCCESS;
-    }
-    return STATUS_IO_DEVICE_ERROR;
+    if (!ppid) return STATUS_DEVICE_NOT_READY;
+    SPMI_REQ req = { 0, SpmiAddress(ppid, reg), 1, {val, 0, 0, 0} };
+    return SpmiSend(IOCTL_SPMI_WRITE, &req, FIELD_OFFSET(SPMI_REQ, Data) + 1, NULL, 0);
 }
 
-static NTSTATUS SpmiWriteByte(PUCHAR wr_ch, UCHAR reg, UCHAR val)
-{
-    if (!SpmiLockTake()) return STATUS_IO_TIMEOUT;
-    NTSTATUS st = SpmiWriteByteLocked(wr_ch, reg, val);
-    SpmiLockGive();
-    return st;
-}
-
-static NTSTATUS SpmiUpdateBits(PBATT_CTX c, USHORT apid, PUCHAR wr_ch, UCHAR reg, UCHAR mask, UCHAR val)
+static NTSTATUS SpmiUpdateBits(PBATT_CTX c, USHORT ppid, USHORT wr, UCHAR reg, UCHAR mask, UCHAR val)
 {
     UCHAR cur = 0;
-    NTSTATUS st = SpmiReadByte(c, apid, reg, &cur);
+    if (!wr) return STATUS_DEVICE_NOT_READY;
+    NTSTATUS st = SpmiReadByte(c, ppid, reg, &cur);
     if (!NT_SUCCESS(st)) return st;
-    UCHAR next = (UCHAR)((cur & ~mask) | (val & mask));
-    if (next == cur) return STATUS_SUCCESS;
-    return SpmiWriteByte(wr_ch, reg, next);
+    if ((UCHAR)((cur & ~mask) | (val & mask)) == cur) return STATUS_SUCCESS;
+    SPMI_REQ req = { 0, SpmiAddress(wr, reg), 1, {(UCHAR)(val & mask), mask, 0, 0} };
+    /* qcspmi returns the written byte and does not check for a missing buffer: without one it writes to address 0 (bugcheck 0xD1). */
+    return SpmiSend(IOCTL_SPMI_WRITE_MASKED, &req, FIELD_OFFSET(SPMI_REQ, Data) + 2, &cur, 1);
 }
 
-static PUCHAR MapWriteChannel(USHORT apid, ULONG owner)
+static void SpmiClose(void)
 {
-    if (apid == SPMI_NO_APID || owner != 0) return NULL;
-    PHYSICAL_ADDRESS pa;
-    pa.QuadPart = (LONGLONG)(SPMI_CHNLS_PHYS + 0x10000ULL * apid);
-    return (PUCHAR)MmMapIoSpace(pa, 0x1000, MmNonCached);
+    WDFIOTARGET t = g_Spmi;
+    g_Spmi = NULL;
+    if (t) WdfObjectDelete(t);
 }
 
-static void SpmiUnmap(PBATT_CTX c)
+static NTSTATUS SpmiOpen(PBATT_CTX c)
 {
-    if (c->WrChg)      { MmUnmapIoSpace(c->WrChg, 0x1000); c->WrChg = NULL; }
-    if (c->WrDcdc)     { MmUnmapIoSpace(c->WrDcdc, 0x1000); c->WrDcdc = NULL; }
-    if (c->WrUsbin)    { MmUnmapIoSpace(c->WrUsbin, 0x1000); c->WrUsbin = NULL; }
-    if (c->WrTypec)    { MmUnmapIoSpace(c->WrTypec, 0x1000); c->WrTypec = NULL; }
-    if (c->WrMisc)     { MmUnmapIoSpace(c->WrMisc, 0x1000); c->WrMisc = NULL; }
-    if (c->WrPdphy)    { MmUnmapIoSpace(c->WrPdphy, 0x1000); c->WrPdphy = NULL; }
-    if (c->WrGpio12)   { MmUnmapIoSpace(c->WrGpio12, 0x1000); c->WrGpio12 = NULL; }
-    SpmiLockClose();
-    if (c->SpmiCore)   { MmUnmapIoSpace(c->SpmiCore, SPMI_CORE_SIZE); c->SpmiCore = NULL; }
-    if (c->SpmiOwners) { MmUnmapIoSpace(c->SpmiOwners, SPMI_OWNERS_SIZE); c->SpmiOwners = NULL; }
-    if (c->SpmiObs)    { MmUnmapIoSpace(c->SpmiObs, SPMI_OBS_SIZE); c->SpmiObs = NULL; }
+    WDF_OBJECT_ATTRIBUTES a;
+    WDF_IO_TARGET_OPEN_PARAMS p;
+    WDFIOTARGET t = NULL;
+    UNICODE_STRING name;
+    WDF_OBJECT_ATTRIBUTES_INIT(&a);
+    a.ParentObject = c->Device;
+    NTSTATUS st = WdfIoTargetCreate(c->Device, &a, &t);
+    if (!NT_SUCCESS(st)) return st;
+    RtlInitUnicodeString(&name, SPMI_TARGET_NAME);
+    WDF_IO_TARGET_OPEN_PARAMS_INIT_OPEN_BY_NAME(&p, &name, FILE_GENERIC_READ | FILE_GENERIC_WRITE);
+    p.ShareAccess = FILE_SHARE_READ | FILE_SHARE_WRITE;
+    st = WdfIoTargetOpen(t, &p);
+    if (!NT_SUCCESS(st)) { WdfObjectDelete(t); return st; }
+    g_Spmi = t;
+    return STATUS_SUCCESS;
 }
 
 /* Safe subset of qcom_pm8150b_charger.c smb5_init_seq: Sink-only Type-C, disable OTG & wdog, enable AICL */
@@ -698,74 +658,40 @@ static void UsbPdNegotiateLocked(PBATT_CTX c)
 
 static NTSTATUS SpmiInit(PBATT_CTX c)
 {
-    PHYSICAL_ADDRESS pa;
-    SpmiLockOpen();
-    pa.QuadPart = (LONGLONG)SPMI_CORE_PHYS;
-    c->SpmiCore = (PUCHAR)MmMapIoSpace(pa, SPMI_CORE_SIZE, MmNonCached);
-    pa.QuadPart = (LONGLONG)SPMI_OWNERS_PHYS;
-    c->SpmiOwners = (PUCHAR)MmMapIoSpace(pa, SPMI_OWNERS_SIZE, MmNonCached);
-    pa.QuadPart = (LONGLONG)SPMI_OBS_PHYS;
-    c->SpmiObs = (PUCHAR)MmMapIoSpace(pa, SPMI_OBS_SIZE, MmNonCached);
-    if (!c->SpmiCore || !c->SpmiOwners || !c->SpmiObs) {
-        SpmiUnmap(c);
-        return STATUS_INSUFFICIENT_RESOURCES;
+    NTSTATUS st = SpmiOpen(c);
+    if (!NT_SUCCESS(st)) return st;
+
+    c->ApidFgSoc = PPID_PM8150B_FG_SOC;
+    c->ApidFgBat = PPID_PM8150B_FG_BAT;
+    c->ApidFgAdc = PPID_PM8150B_FG_ADC;
+    c->ApidChg   = c->WrChg    = PPID_PM8150B_CHG;
+    c->ApidDcdc  = c->WrDcdc   = PPID_PM8150B_DCDC;
+    c->ApidUsbin = c->WrUsbin  = PPID_PM8150B_USBIN;
+    c->ApidTypec = c->WrTypec  = PPID_PM8150B_TYPEC;
+    c->ApidMisc  = c->WrMisc   = PPID_PM8150B_MISC;
+    c->ApidPdphy = c->WrPdphy  = PPID_PM8150B_PDPHY;
+    c->ApidGpio12 = c->WrGpio12 = PPID_PM8150B_GPIO12;
+
+    /* The charger must identify itself (peripheral type 0x02) before anything is written. */
+    UCHAR type[2] = {0, 0};
+    st = SpmiReadBurst(c, c->ApidChg, 0x04, type, 2);
+    BattLog("spmi: qcspmi open, charger type=%02x/%02x st=0x%x\n", type[0], type[1], (ULONG)st);
+    if (!NT_SUCCESS(st) || type[0] == 0x00 || type[0] == 0xFF) {
+        SpmiClose();
+        return NT_SUCCESS(st) ? STATUS_DEVICE_DOES_NOT_EXIST : st;
     }
 
-    ULONG version = SpmiReg(c->SpmiCore, 0);
-    ULONG channels = SpmiReg(c->SpmiCore, 4) & 0x7FFu;
-    BattLog("spmi: version=0x%08x channels=%u\n", version, channels);
-    if (version < 0x50000000u || version >= 0x70000000u || !channels || channels > 512) {
-        SpmiUnmap(c);
-        return STATUS_NOT_SUPPORTED;
-    }
-
-    ULONG ow_chg = 0xFF, ow_dcdc = 0xFF, ow_usb = 0xFF, ow_tc = 0xFF, ow_misc = 0xFF, ow_pd = 0xFF, ow_g12 = 0xFF;
-    c->ApidFgSoc = SpmiFindApid(c, PPID_PM8150B_FG_SOC, channels, NULL);
-    c->ApidFgBat = SpmiFindApid(c, PPID_PM8150B_FG_BAT, channels, NULL);
-    c->ApidFgAdc = SpmiFindApid(c, PPID_PM8150B_FG_ADC, channels, NULL);
-    c->ApidChg   = SpmiFindApid(c, PPID_PM8150B_CHG,    channels, &ow_chg);
-    c->ApidDcdc  = SpmiFindApid(c, PPID_PM8150B_DCDC,   channels, &ow_dcdc);
-    c->ApidUsbin = SpmiFindApid(c, PPID_PM8150B_USBIN,  channels, &ow_usb);
-    c->ApidTypec = SpmiFindApid(c, PPID_PM8150B_TYPEC,  channels, &ow_tc);
-    c->ApidMisc  = SpmiFindApid(c, PPID_PM8150B_MISC,   channels, &ow_misc);
-    c->ApidPdphy = SpmiFindApid(c, PPID_PM8150B_PDPHY,  channels, &ow_pd);
-    c->ApidGpio12 = SpmiFindApid(c, PPID_PM8150B_GPIO12, channels, &ow_g12);
-
-    BattLog("spmi: fg=%u/%u/%u chg=%u(o%u) dcdc=%u(o%u) usbin=%u(o%u) typec=%u(o%u) misc=%u(o%u) pd=%u(o%u) g12=%u(o%u)\n",
-            c->ApidFgSoc, c->ApidFgBat, c->ApidFgAdc,
-            c->ApidChg, ow_chg, c->ApidDcdc, ow_dcdc, c->ApidUsbin, ow_usb,
-            c->ApidTypec, ow_tc, c->ApidMisc, ow_misc, c->ApidPdphy, ow_pd, c->ApidGpio12, ow_g12);
-
-    if (c->ApidFgSoc == SPMI_NO_APID || c->ApidFgBat == SPMI_NO_APID) {
-        SpmiUnmap(c);
-        return STATUS_DEVICE_DOES_NOT_EXIST;
-    }
-
-    c->WrChg   = MapWriteChannel(c->ApidChg, ow_chg);
-    c->WrDcdc  = MapWriteChannel(c->ApidDcdc, ow_dcdc);
-    c->WrUsbin = MapWriteChannel(c->ApidUsbin, ow_usb);
-    c->WrTypec = MapWriteChannel(c->ApidTypec, ow_tc);
-    c->WrMisc  = MapWriteChannel(c->ApidMisc, ow_misc);
-    c->WrPdphy = MapWriteChannel(c->ApidPdphy, ow_pd);
-    c->WrGpio12 = MapWriteChannel(c->ApidGpio12, ow_g12);
     /* Enable PM8150B GPIO 5 (0x2C4, vdd_boost_vreg): shared 5V boost feeding FTS521 touch AVDD & OTG */
     {
-        ULONG ow_g5 = 0xFF;
-        ULONG apid_g5 = SpmiFindApid(c, 0x2C4u, channels, &ow_g5);
-        if (apid_g5 != SPMI_NO_APID && ow_g5 == 0) {
-            PUCHAR wr_g5 = MapWriteChannel((USHORT)apid_g5, ow_g5);
-            if (wr_g5) {
-                SpmiWriteByte(wr_g5, 0x41, 0x00); /* VIN0 */
-                SpmiWriteByte(wr_g5, 0x45, 0x01); /* CMOS push-pull */
-                SpmiWriteByte(wr_g5, 0x44, 0x80); /* OUTPUT HIGH */
-                SpmiWriteByte(wr_g5, 0x40, 0x01); /* MODE = OUTPUT */
-                SpmiWriteByte(wr_g5, 0x46, 0x80); /* MASTER_EN */
-                MmUnmapIoSpace(wr_g5, 0x1000);
-                UCHAR v44 = 0;
-                SpmiReadByte(c, (USHORT)apid_g5, 0x44, &v44);
-                BattLog("spmi: vdd_boost_vreg PM8150B_GPIO5(0x2C4 apid=%u) ENABLED (0x44=%02x)\n", apid_g5, v44);
-            }
-        }
+        const USHORT g5 = 0x2C4u;
+        UCHAR v44 = 0;
+        SpmiWriteByte(g5, 0x41, 0x00); /* VIN0 */
+        SpmiWriteByte(g5, 0x45, 0x01); /* CMOS push-pull */
+        SpmiWriteByte(g5, 0x44, 0x80); /* OUTPUT HIGH */
+        SpmiWriteByte(g5, 0x40, 0x01); /* MODE = OUTPUT */
+        SpmiWriteByte(g5, 0x46, 0x80); /* MASTER_EN */
+        SpmiReadByte(c, g5, 0x44, &v44);
+        BattLog("spmi: vdd_boost_vreg PM8150B_GPIO5 (0x44=%02x)\n", v44);
     }
     Smb5InitHw(c);
     return STATUS_SUCCESS;
@@ -1141,7 +1067,7 @@ NTSTATUS BattPrepareHardware(_In_ WDFDEVICE Device, _In_ WDFCMRESLIST Raw, _In_ 
     UNREFERENCED_PARAMETER(Tr);
     PBATT_CTX c = GetBattCtx(Device);
     BattLogInit();
-    BattLog("=== UMI Battery KMDF v1.0.0.8 (USB-PD Sink + Ext 5V Boost GPIO12 + OTG + VCONN) PrepareHardware ===\n");
+    BattLog("=== UMI Battery KMDF v1.1.0.1 (USB-PD Sink + Ext 5V Boost GPIO12 + OTG + VCONN) PrepareHardware ===\n");
 
     NTSTATUS st = SpmiInit(c);
     if (!NT_SUCCESS(st)) {
@@ -1176,7 +1102,7 @@ NTSTATUS BattPrepareHardware(_In_ WDFDEVICE Device, _In_ WDFCMRESLIST Raw, _In_ 
     st = BatteryClassInitializeDevice(&binfo, &c->ClassData);
     BattLog("batt: BatteryClassInitializeDevice st=0x%x\n", (ULONG)st);
     if (!NT_SUCCESS(st)) {
-        SpmiUnmap(c);
+        SpmiClose();
         return st;
     }
     return STATUS_SUCCESS;
@@ -1192,7 +1118,8 @@ NTSTATUS BattReleaseHardware(_In_ WDFDEVICE Device, _In_ WDFCMRESLIST Tr)
     PVOID cd = c->ClassData;
     c->ClassData = NULL;
     if (cd) BatteryClassUnload(cd);
-    SpmiUnmap(c);
+    if (c->SystemRequired) { PoUnregisterSystemState(c->SystemRequired); c->SystemRequired = NULL; }
+    SpmiClose();
     return STATUS_SUCCESS;
 }
 
@@ -1201,6 +1128,8 @@ NTSTATUS BattD0Entry(_In_ WDFDEVICE Device, _In_ WDF_POWER_DEVICE_STATE Prev)
 {
     UNREFERENCED_PARAMETER(Prev);
     PBATT_CTX c = GetBattCtx(Device);
+    /* The system stays out of the deepest standby (the phone hard-resets there); the display still turns off. Was in umi-buttons. */
+    if (!c->SystemRequired) c->SystemRequired = PoRegisterSystemState(NULL, ES_SYSTEM_REQUIRED | ES_CONTINUOUS);
     InterlockedExchange(&c->Running, 1);
     WdfTimerStart(c->Timer, WDF_REL_TIMEOUT_IN_MS(UMI_POLL_MS));
     return STATUS_SUCCESS;

@@ -3,7 +3,7 @@ Signature="$WINDOWS NT$"
 Class=System
 ClassGuid={4d36e97d-e325-11ce-bfc1-08002be10318}
 Provider=%Provider%
-DriverVer=12/27/2026,1.0.0.14
+DriverVer=12/27/2026,1.2.0.0
 CatalogFile=umi-haptics.cat
 PnpLockdown=1
 
@@ -11,7 +11,6 @@ PnpLockdown=1
 %Provider%=Models,NTARM64
 
 [Models.NTARM64]
-%Device%=Install,ROOT\UMI_HAPTICS
 %Device%=Install,ACPI\UMI000A
 
 [DestinationDirs]
@@ -53,5 +52,5 @@ KmdfLibraryVersion=1.31
 
 [Strings]
 Provider="UMI development"
-Device="Xiaomi Mi 10 AW8697 Haptics & SM8250 Temperature Sensor"
-Disk="UMI Haptics & Thermal Package"
+Device="Xiaomi Mi 10 Vibration Motor (AW8697)"
+Disk="UMI Haptics Package"

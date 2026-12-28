@@ -6,7 +6,7 @@
   VERSION_STRING                 = 1.0
 
 [Binaries]
-  ASL|DSDT.display-brightness.aml
+  ASL|DSDT.umi-kona-v15.aml
   ASL|Common/SSDT.aml
   ASL|APIC.pcie-wlan.aml
   ASL|Kona/CSRT.aml
@@ -17,9 +17,9 @@
   ASL|MCFG.pcie-enumeration.aml
   ASL|Kona/PPTT.aml
   ASL|umi-pcie-config.aml
-  ASL|umi-buttons.aml
-  ASL|umi-bitbang.aml
+  ASL|umi-hide.aml
+  ASL|umi-soc.aml
   ASL|umi-audio.aml
-  ASL|umi-battery.aml
+  ASL|umi-battery-soc.aml
   ASL|umi-bt.aml
-  ASL|umi-sensors.aml
+  ASL|umi-sensors-soc.aml

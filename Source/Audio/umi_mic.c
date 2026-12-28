@@ -604,12 +604,20 @@ static void submit_read_period(u32 p)
     umi_adsp_apr(APR_SVC_ASM, MIC_STREAM_PORT, READ_TOKEN | p, ASM_CMD_READ_V2, rd, sizeof(rd), 0, NULL);
 }
 
+static KMUTEX g_hw_lock;
+void umi_mic_hw(void)
+{
+    KeWaitForSingleObject(&g_hw_lock, Executive, KernelMode, FALSE, NULL);
+    mic_init_hw();
+    KeReleaseMutex(&g_hw_lock, FALSE);
+}
+
 static void CaptureThread(PVOID ctx)
 {
     UNREFERENCED_PARAMETER(ctx);
     KeSetPriorityThread(KeGetCurrentThread(), LOW_REALTIME_PRIORITY);
 
-    mic_init_hw();
+    umi_mic_hw();
     if (!mic_stream_open_hw()) {
         umi_log("mic: mic_stream_open_hw FAILED\n");
         mic_stream_close_hw();
@@ -679,6 +687,7 @@ BOOLEAN umi_mic_open(void)
 {
     if (!g_cap_lock_init) {
         KeInitializeMutex(&g_cap_lock, 0);
+        KeInitializeMutex(&g_hw_lock, 0);
         g_cap_lock_init = TRUE;
     }
     return TRUE;
@@ -735,3 +744,5 @@ u64 umi_mic_get_position(void)
 {
     return (u64)InterlockedCompareExchange64(&g_cap_pos, 0, 0);
 }
+
+#include "umi_ultra.c"

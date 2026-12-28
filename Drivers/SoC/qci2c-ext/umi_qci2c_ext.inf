@@ -1,0 +1,31 @@
+; Settings of the Xiaomi Mi 10 for Qualcomm's I2C driver (qci2c8250). Contains no driver.
+; Connection 14 (touch, QUPv3 wrapper 1, serial engine 5) works only with DMA: the phone's firmware locks its FIFO.
+[Version]
+Signature   = "$WINDOWS NT$"
+Class       = Extension
+ClassGuid   = {e2f84ce7-8efa-411c-aa69-97454ca4cb57}
+ExtensionId = {6e1d1c0b-6a52-4a0e-9d5b-0c8d0a5e8250}
+Provider    = %UMI%
+DriverVer   = 12/27/2026, 1.0.0.1
+CatalogFile = umi_qci2c_ext.cat
+PnpLockdown = 1
+
+[Manufacturer]
+%UMI% = UMI, NTARM64.10.0...16299
+
+[UMI.NTARM64.10.0...16299]
+%Desc% = I2C_Ext, ACPI\QCOM2511
+
+[I2C_Ext.NT]
+
+[I2C_Ext.NT.HW]
+AddReg = Touch_Dma
+
+[Touch_Dma]
+HKR, Instance\14, "GPII",    0x00010001, 0
+HKR, Instance\14, "OpMode",  0x00010001, 1
+HKR, Instance\14, "QUPType", 0x00010001, 1
+
+[Strings]
+UMI  = "Xiaomi Mi 10 WoA"
+Desc = "Mi 10 I2C settings"

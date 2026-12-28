@@ -1,7 +1,7 @@
 #!/bin/bash
 # Builds umi-touch.sys + .cat (KMDF 1.31). Run inside umi-woa-dev with the repo at /ws. Output: /ws/windows_oem_xiaomi_umi/Source/Touch/out
 set -e
-mkdir -p /tmp/src /tmp/inc; cp /ws/windows_oem_xiaomi_umi/Source/Touch/umi_touch.c /tmp/src/; cd /tmp/src
+mkdir -p /tmp/src /tmp/inc; cp /ws/windows_oem_xiaomi_umi/Source/Touch/umi_touch.c /tmp/src/; cp /ws/windows_oem_xiaomi_umi/Source/umi_spb.h /tmp/; cd /tmp/src
 WDK=/opt/wdk/c; KM=$WDK/Include/10.0.26100.0/km; SH=/opt/sdk/c/Include/10.0.26100.0/shared; LIB=$WDK/Lib/10.0.26100.0/km/ARM64; KI=$(find /opt/wdk -type d -path '*wdf/kmdf/1.31' | head -1); KL=$(find /opt/wdk -type d -ipath '*wdf/kmdf/arm64/1.31' | head -1)
 ln -sf $SH/driverspecs.h /tmp/inc/DriverSpecs.h; ln -sf $SH/sdv_driverspecs.h /tmp/inc/sdv_driverspecs.h
 for n in $(grep -rhoE '#include *[<"][^>"]+[>"]' $KI | sed -E 's/.*[<"]([^>"]+)[>"]/\1/' | sort -u); do [ -e "$KI/$n" ] || { f=$(find $KI $KM $SH -maxdepth 1 -iname "$n" | head -1); [ -z "$f" ] || ln -sf "$f" "/tmp/inc/$n"; }; done

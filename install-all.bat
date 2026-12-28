@@ -1,40 +1,43 @@
 @echo off
-echo ============================================================
-echo  Xiaomi Mi 10 (umi) Windows 11 ARM64 Driver Installer
-echo ============================================================
-echo.
-echo [1/8] Installing test-signing certificate and disabling hibernation...
-certutil -f -addstore Root "%~dp0Drivers\Cert\umi-test.cer"
-certutil -f -addstore TrustedPublisher "%~dp0Drivers\Cert\umi-test.cer"
+rem Installs all Xiaomi Mi 10 (umi) drivers with Windows' own pnputil. Run as administrator, then restart once.
+rem Needs test signing (bcdedit /set testsigning on) and a UEFI image with the ACPI tables from Platform\ACPI.
+setlocal
+set D=%~dp0Drivers
+net session >nul 2>&1 || (echo Please run this as administrator. & pause & exit /b 1)
+if not exist "%D%\GPU\qcvss8280.mbn" (
+  echo Drivers\GPU\qcvss8280.mbn is missing. It is the video firmware of your own phone, see README.md.
+  pause & exit /b 1
+)
+if not exist "%D%\GPU\qcdxwsaum.img" (
+  echo Unpacking qcdxwsaum.zip...
+  tar -xf "%D%\GPU\qcdxwsaum.zip" -C "%D%\GPU" || (echo Unpacking failed. Is there enough free space? & pause & exit /b 1)
+)
+rem The GPU can be started only once per boot, so its driver must not be replaced while it runs.
+sc query QCDX 2>nul | find "RUNNING" >nul && (
+  reg add HKLM\SYSTEM\CurrentControlSet\Services\QCDX /v Start /t REG_DWORD /d 4 /f >nul
+  echo The GPU driver is running. It is now switched off for the next start.
+  echo Please restart Windows and run this file again.
+  pause & exit /b 2
+)
+echo == Certificates
+for %%c in (umi-cs.cer umi-test.cer) do (
+  certutil -f -addstore Root "%D%\Cert\%%c" >nul
+  certutil -f -addstore TrustedPublisher "%D%\Cert\%%c" >nul
+)
+for %%d in (qcscm qcabd qctree qcspmi qcpmic qcgpio qcpmicgpio qcgpi qci2c-ext qci2c qcsyscache qcsmmu-main qcsmmu-gpu qcpep qcpil) do (
+  echo == SoC\%%d
+  pnputil /add-driver "%D%\SoC\%%d\*.inf" /install
+)
+for %%d in (WLAN Bluetooth Touch Haptics Battery Audio Sensors GPU) do (
+  echo == %%d
+  pnputil /add-driver "%D%\%%d\*.inf" /install
+)
+echo == Windows settings: auto-rotation, USB device mode
 powercfg /h off
-echo.
-echo [2/8] Installing Touchscreen driver (umi-touch)...
-pnputil /add-driver "%~dp0Drivers\Touch\umi-touch.inf" /install
-echo.
-echo [3/8] Installing Buttons driver (umi-buttons)...
-pnputil /add-driver "%~dp0Drivers\Buttons\umi-buttons.inf" /install
-echo.
-echo [4/8] Installing Stereo Speakers driver (umi-audio)...
-pnputil /add-driver "%~dp0Drivers\Audio\umi-audio.inf" /install
-echo.
-echo [5/8] Installing Battery & Charger driver (umi-battery)...
-pnputil /add-driver "%~dp0Drivers\Battery\umi-battery.inf" /install
-echo.
-echo [6/8] Installing QCA6390 Bluetooth driver (umi-bt)...
-pnputil /add-driver "%~dp0Drivers\Bluetooth\umi-bt.inf" /install
-echo.
-echo [7/8] Installing AMOLED Display, Brightness & Night Light driver (umi-display)...
-pnputil /add-driver "%~dp0Drivers\Display\umi-display.inf" /install
-echo.
-echo [8/8] Installing SLPI Sensor Hub driver (umi-sensors)...
-pnputil /add-driver "%~dp0Drivers\Sensors\umi-sensors.inf" /install
-echo.
-echo Configuring Auto-Rotation and USB Device Mode...
-reg add "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\AutoRotation" /v Enable /t REG_DWORD /d 1 /f
-reg add "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\AutoRotation" /v SlateEnable /t REG_DWORD /d 1 /f
-reg add "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\AutoRotation" /v SensorPresent /t REG_DWORD /d 1 /f
-reg add "HKLM\SYSTEM\CurrentControlSet\Control\PriorityControl" /v ConvertibleSlateMode /t REG_DWORD /d 0 /f
-reg add "HKLM\SYSTEM\CurrentControlSet\Control\USB" /v OsDefaultRoleSwitchMode /t REG_DWORD /d 2 /f
-echo.
-echo Done! Please reboot Windows 11.
+reg add "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\AutoRotation" /v Enable /t REG_DWORD /d 1 /f >nul
+reg add "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\AutoRotation" /v SlateEnable /t REG_DWORD /d 1 /f >nul
+reg add "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\AutoRotation" /v SensorPresent /t REG_DWORD /d 1 /f >nul
+reg add "HKLM\SYSTEM\CurrentControlSet\Control\PriorityControl" /v ConvertibleSlateMode /t REG_DWORD /d 0 /f >nul
+reg add "HKLM\SYSTEM\CurrentControlSet\Control\USB" /v OsDefaultRoleSwitchMode /t REG_DWORD /d 2 /f >nul
+echo Done. Please restart Windows.
 pause

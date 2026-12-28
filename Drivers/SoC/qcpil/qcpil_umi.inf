@@ -1,0 +1,141 @@
+;/*++
+;
+;Copyright (c) 2012, 2019  Qualcomm Corporation
+;
+;Module Name:
+;    qcpil8250.INF
+;
+;Abstract:
+;    Installs the Peripheral Image Loader (PIL) driver.
+;
+;--*/
+
+[Version]
+Signature   = "$WINDOWS NT$"
+Class       = System
+ClassGuid   = {4d36e97d-e325-11ce-bfc1-08002be10318}
+Provider    = %QUALCOMM%
+DriverVer   = 12/26/2026, 1.0.2100.4
+CatalogFile = qcpil_umi.cat
+PnpLockDown = 1
+
+[DestinationDirs]
+DefaultDestDir = 13
+
+
+[SourceDisksNames]
+1 = %DiskId1%
+
+[SourceDisksFiles]
+qcpil8250.sys   = 1
+
+[ControlFlags]
+ExcludeFromSelect = *
+
+;*****************************************
+; PIL  Install Section
+;*****************************************
+
+[Manufacturer]
+%QUALCOMM% = QC, NTARM64.10.0...16299
+
+[QC.NTARM64.10.0...16299]
+%PIL.DeviceDesc% = PIL_Device, ACPI\QCOM251B
+
+[PIL_Device.NT]
+CopyFiles   = Drivers_Dir
+AddProperty = WDTFSOCDeviceCategory
+
+[PIL_Device.NT.HW]
+Addreg = PILACL, SubsysReg_common, SubsysReg_8250
+
+[PILACL]
+HKR,, Security,, "D:P(A;;GA;;;BA)(A;;GA;;;SY)"
+
+[Drivers_Dir]
+qcpil8250.sys
+
+; guid, property-pid, type, [flags], value (value = 2 for a "Critical" driver, value = 1 for a "Core" driver)
+[WDTFSOCDeviceCategory]
+{5D078032-6378-437B-8DA5-9B32B7CA3FDD}, 2, 7,, 2
+
+;Below registry keys controls Subsystem image Memory Alignement, Memory Reservation & Memory Address.
+
+[SubsysReg_common]
+
+;PIL and ELf Parser WPP logging
+HKLM, SYSTEM\CurrentControlSet\Control\WMI\Autologger\PIL, BufferSize,     %REG_DWORD%, 0x4
+HKLM, SYSTEM\CurrentControlSet\Control\WMI\Autologger\PIL, Guid,           %REG_SZ%,    "{4b2ae6cb-2afc-4251-8df6-55939744250e}"
+HKLM, SYSTEM\CurrentControlSet\Control\WMI\Autologger\PIL, MinimumBuffers, %REG_DWORD%, 0x4
+HKLM, SYSTEM\CurrentControlSet\Control\WMI\Autologger\PIL, LogFileMode,    %REG_DWORD%, 0x400
+HKLM, SYSTEM\CurrentControlSet\Control\WMI\Autologger\PIL, Start,          %REG_DWORD%, 0x00000001
+HKLM, SYSTEM\CurrentControlSet\Control\WMI\Autologger\PIL, Status,         %REG_DWORD%, 0x0
+
+HKLM, SYSTEM\CurrentControlSet\Control\WMI\Autologger\PIL\{4b2ae6cb-2afc-4251-8df6-55939744250f}, Enabled,         %REG_DWORD%, 1
+HKLM, SYSTEM\CurrentControlSet\Control\WMI\Autologger\PIL\{4b2ae6cb-2afc-4251-8df6-55939744250f}, EnableFlags,     %REG_DWORD%, 0xFFFFFFFF
+HKLM, SYSTEM\CurrentControlSet\Control\WMI\Autologger\PIL\{4b2ae6cb-2afc-4251-8df6-55939744250f}, EnableLevel,     %REG_DWORD%, 2
+HKLM, SYSTEM\CurrentControlSet\Control\WMI\Autologger\PIL\{4b2ae6cb-2afc-4251-8df6-55939744250f}, MatchAnyKeyword, %REG_QWORD%, 0xFFFFFFFF
+
+HKLM, SYSTEM\CurrentControlSet\Control\WMI\Autologger\PIL\{C1FE9AE2-F88D-443F-B40C-1BB32AE012A2}, Enabled,         %REG_DWORD%, 1
+HKLM, SYSTEM\CurrentControlSet\Control\WMI\Autologger\PIL\{C1FE9AE2-F88D-443F-B40C-1BB32AE012A2}, EnableFlags,     %REG_DWORD%, 0xFFFFFFFF
+HKLM, SYSTEM\CurrentControlSet\Control\WMI\Autologger\PIL\{C1FE9AE2-F88D-443F-B40C-1BB32AE012A2}, EnableLevel,     %REG_DWORD%, 2
+HKLM, SYSTEM\CurrentControlSet\Control\WMI\Autologger\PIL\{C1FE9AE2-F88D-443F-B40C-1BB32AE012A2}, MatchAnyKeyword, %REG_QWORD%, 0xFFFFFFFF
+
+
+[SubsysReg_8250]
+;Misc
+HKR, PilConfig, CryptoClockAddress,    %REG_DWORD%, 0
+HKR, PilConfig, CryptoClockEnableMask, %REG_DWORD%, 0
+HKR, PilConfig, DisableMasterMPU,      %REG_DWORD%, 0
+HKR, PilConfig, HypProtectionEnabled,  %REG_DWORD%, 1
+HKR, PilConfig, DoNotReturnMemoryToHLOS, %REG_DWORD%, 1
+HKR, MSAL,      Type,                  %REG_DWORD%, 1
+
+;PGCM
+HKR, PGCM, BaseAddress, %REG_DWORD%, 0x86E00000 ; umi: pil_video_region + pil_cvp_region, reserved by the UEFI
+HKR, PGCM, Size,        %REG_DWORD%, 0xA00000
+
+;IMEM
+HKR, IMEM, BaseAddress, %REG_DWORD%, 0x146BF000
+HKR, IMEM, Offset,      %REG_DWORD%, 0x94C
+;DPOP
+HKR, SubsystemLoad,,0x00000010 ; key only: the driver does not start without it
+; video firmware, as in the stock extension package qcpilEXT8250.inf; the address is umi's pil_video_region (kona.dtsi), the stock one belongs to another memory layout
+HKR, SubsystemLoad\VENUS, MemoryAlignment,   %REG_DWORD%, 0
+HKR, SubsystemLoad\VENUS, MemoryReservation, %REG_DWORD%, 0x00500000
+HKR, SubsystemLoad\VENUS, MemoryAddress,     %REG_DWORD%, 0x86E00000
+HKR, DPOP, GUID, %REG_SZ%, "{ED9E8101-05FA-46B7-82AA-8D58770D200B}"
+
+
+;-------------- Service installation
+[PIL_Device.NT.Services]
+AddService = qcPILC, %SPSVCINST_ASSOCSERVICE%, PIL_Service_Inst
+
+; -------------- PIL driver install sections
+[PIL_Service_Inst]
+DisplayName    = %PIL.SVCDESC%
+ServiceType    = 1               ; SERVICE_KERNEL_DRIVER
+StartType      = 4               ; test build: started by hand
+ErrorControl   = 1               ; SERVICE_ERROR_NORMAL
+LoadOrderGroup = Base            ; First of all driver groups to load
+Tag            = 1               ; First to load within the "Base" driver group
+ServiceBinary  = %13%\qcpil8250.sys
+
+
+[PIL_Device.NT.Wdf]
+KmdfService = qcPILC, PIL_wdfsect
+[PIL_wdfsect]
+KmdfLibraryVersion = 1.25
+
+[Strings]
+;Localizable Strings
+QUALCOMM       = "Qualcomm Incorporated"
+DiskId1        = "Qualcomm Peripheral Image Loader (PIL) Driver Installation Disk #1"
+PIL.DeviceDesc = "Qualcomm(R) Peripheral Image Loader Device"
+PIL.SVCDESC    = "Qualcomm(R) Peripheral Image Loader Device"
+
+;Non-localizable Strings
+REG_SZ                 = 0x00000000
+REG_DWORD              = 0x00010001
+SPSVCINST_ASSOCSERVICE = 0x00000002
+REG_QWORD              = 0x000B0001
