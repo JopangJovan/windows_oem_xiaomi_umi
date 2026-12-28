@@ -77,7 +77,7 @@ Everything in `Drivers/` is the exact set that runs on the phone (2026-12-28).
 | 🌈 HDR                       |                                                  | ❌ |
 | 📡 5G                        |                                                  | ❌ |
 | ⚡ USB-PD fast charging      | Works at 5 V, 9 V is untested                    | ⚠️ |
-| 🔋 Wireless charging         | Up to about 4 W, untested on a charging pad      | ⚠️ |
+| 🔋 Wireless charging         | Under 2 W so far, the battery still drains       | ⚠️ |
 | 🔄 Reverse wireless charging |                                                  | ❌ |
 | 📺 IR blaster                |                                                  | ❌ |
 
@@ -111,7 +111,8 @@ These are test-signed files. Patched files are not official Qualcomm drivers. Wh
 - 32-bit programs still get the unpatched Adreno 690 Direct3D files.
 - AV1 video is decoded by the CPU. There is no hardware encoding.
 - No TPM: it would have to run inside the phone's TrustZone, which only accepts firmware signed by Xiaomi, and Xiaomi's firmware has none.
-- Wireless charging is limited to about 4 W. Faster needs the protocol of the receiver chip, which is not done.
+- Wireless charging gave at most 1.8 W in tests (6 V, 0.28 A), less than the phone uses with the screen on. Above that it stalled; a fix is being tested. More than about 4 W would need the protocol of the receiver chip, which is not done.
+- The NPU has no driver to install: Qualcomm's link driver in the Kona BSP (`qcglink8250`) uses the signal registers and interrupts of the older SM8150 and has no support for the ones of the SM8250. It also always takes over the links to the sound and sensor DSPs.
 
 ## Sources
 
