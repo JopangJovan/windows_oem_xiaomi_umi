@@ -1,0 +1,16 @@
+--- a/Components/CellularLineAdapter/src/Adapter.cpp
++++ b/Components/CellularLineAdapter/src/Adapter.cpp
+@@ class Factory : public Object<LineFactory>, QueryInterface
+             AddRef();
+             return S_OK;
+         }
++        //
++        // The full service (22621) asks for the cellular factory itself and crashes without one.
++        //
++        if (object && iid == IID_CellularFactory)
++        {
++            *object = nullptr;
++            HRESULT hr = m_factory ? S_OK : CreateOldFactory(&m_factory);
++            return FAILED(hr) ? hr : m_factory->QueryInterface(iid, object);
++        }
+         return Object<LineFactory>::QueryInterface(iid, object);

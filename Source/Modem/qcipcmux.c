@@ -87,7 +87,7 @@ typedef struct {
 } TFTP;
 
 /* Service port \\.\QcIpcMux (administrators and the system only): one QMI client per open handle. */
-#define MAX_USR            32
+#define MAX_USR            64
 #define PORT_USER          0x5000u
 #define IOCTL_USR_CONNECT  CTL_CODE(FILE_DEVICE_UNKNOWN, 0x801, METHOD_BUFFERED, FILE_ANY_ACCESS) /* in: ULONG service \
                                                                                                    */
@@ -103,12 +103,35 @@ typedef struct {
     CTL_CODE(FILE_DEVICE_UNKNOWN, 0x805, METHOD_BUFFERED, \
              FILE_ANY_ACCESS) /* in: HANDLE of an event that is set for every message (drivers only) */
 
+/* IPC router port \\.\IPC: the interface that Qualcomm's own IPC router driver gives to programs (qsocketipcrum.dll,
+   WMRil.dll). One router port per open handle; messages start with ULONG node, port. */
+#define IOCTL_IPC_EVENT    0x122000 /* out: IPC_EVT, waits */
+#define IOCTL_IPC_LOOKUP   0x122008 /* in: ULONG service, instance, mask, max; out: ULONG found, copied, SRV[max] */
+#define IOCTL_IPC_RESUME   0x12200C /* in: ULONG node, port */
+#define IOCTL_IPC_CONFIRM  0x122010 /* in: ULONG node, port */
+#define IOCTL_IPC_WAIT_RX  0x122017 /* waits; information = size of the next message */
+#define IOCTL_IPC_WAIT_EVT 0x12201B /* waits; information = size of the next event */
+#define IOCTL_IPC_OPEN     0x12201F
+#define IOCTL_IPC_CLOSE    0x122023
+#define IPC_EVT_SERVER     1
+#define IPC_EVT_SERVER_OUT 2
+#ifndef IPC_LOG
+#define IPC_LOG 1 /* message numbers and sizes of this port */
+#endif
+
+typedef struct {
+    ULONG Type;
+    SRV Srv;
+} IPC_EVT;
+
 typedef struct {
     PKEVENT Event;
-    BOOLEAN Used, Bound, Raw, Offer;
+    BOOLEAN Used, Bound, Raw, Offer, Ipc;
     ULONG Local, Inst;
     ULONG Svc, Node, Port, Count;
     LIST_ENTRY Rx;
+    LIST_ENTRY Evt; /* IPC_EVT, only with Ipc */
+    ULONG EvtCount;
     WDFFILEOBJECT File;
 } USR;
 
@@ -679,6 +702,158 @@ bad:
 #include "qctftp.inc"
 
 /* ---- packets from the modem (Lock held) ---- */
+static WDFDEVICE IpcDev;
+static WDFQUEUE IpcRxQ, IpcEvtQ; /* waiting requests of \\.\IPC */
+
+/* Answer the requests of this port that can be answered now. The lock is held. */
+static void IpcKick(USR *u)
+{
+    WDFREQUEST r;
+    if (!u->Ipc)
+        return;
+    while (!IsListEmpty(&u->Rx) && NT_SUCCESS(WdfIoQueueRetrieveRequestByFileObject(IpcRxQ, u->File, &r)))
+        WdfRequestCompleteWithInformation(r, STATUS_SUCCESS, CONTAINING_RECORD(u->Rx.Flink, PKT, Link)->Len);
+    while (!IsListEmpty(&u->Evt) && NT_SUCCESS(WdfIoQueueRetrieveRequestByFileObject(IpcEvtQ, u->File, &r))) {
+        PKT *k = CONTAINING_RECORD(u->Evt.Flink, PKT, Link);
+        WDF_REQUEST_PARAMETERS q;
+        NTSTATUS s = STATUS_SUCCESS;
+        void *b;
+        WDF_REQUEST_PARAMETERS_INIT(&q);
+        WdfRequestGetParameters(r, &q);
+        if (q.Parameters.DeviceIoControl.IoControlCode == IOCTL_IPC_EVENT) {
+            s = WdfRequestRetrieveOutputBuffer(r, sizeof(IPC_EVT), &b, NULL);
+            if (NT_SUCCESS(s)) {
+                RtlCopyMemory(b, k->Buf, sizeof(IPC_EVT));
+                RemoveEntryList(&k->Link);
+                u->EvtCount--;
+                ExFreePoolWithTag(k, TAG);
+            }
+        }
+        WdfRequestCompleteWithInformation(r, s, NT_SUCCESS(s) ? sizeof(IPC_EVT) : 0);
+    }
+}
+
+static void IpcTell(CTX *c, ULONG type, const SRV *v)
+{
+    for (ULONG i = 0; i < MAX_USR; i++) {
+        USR *u = &c->Usr[i];
+        IPC_EVT e = {type, *v};
+        PKT *k;
+        if (!u->Used || !u->Ipc || u->EvtCount >= 256)
+            continue;
+        k = ExAllocatePool2(POOL_FLAG_NON_PAGED, sizeof(PKT) + sizeof e, TAG);
+        if (!k)
+            continue;
+        k->Len = sizeof e;
+        RtlCopyMemory(k->Buf, &e, sizeof e);
+        InsertTailList(&u->Evt, &k->Link);
+        u->EvtCount++;
+        IpcKick(u);
+    }
+}
+
+static void IpcLog(CTX *c, const USR *u, char dir, ULONG node, ULONG port, const UCHAR *p, ULONG n)
+{
+    ULONG svc = 0, err = 0;
+    if (!IPC_LOG || !u->Ipc || n < 7)
+        return;
+    for (ULONG i = 0; i < c->SrvCount; i++)
+        if (c->Srv[i].Node == node && c->Srv[i].Port == port)
+            svc = c->Srv[i].Svc;
+    if (p[0] == 2)
+        for (ULONG k = 7; k + 7 <= n; k += 3 + (p[k + 1] | p[k + 2] << 8))
+            if (p[k] == 2) {
+                err = p[k + 5] | p[k + 6] << 8;
+                break;
+            }
+    Log(c, "ipc %x %c svc %u flags %u msg %04x len %u err %u", u->Local, dir, svc, p[0], p[3] | p[4] << 8, n, err);
+}
+
+/* wmril.dll handles two subscriptions only if the second one is GSM alone; it stops at start when both have every radio,
+ * as this modem reports. Its port therefore sees the capabilities (DMS 0x20) of the first subscription. The modem's
+ * settings and the other users of the service are not touched. Shortens the message in place, returns the new size. */
+static ULONG OneSim(UCHAR *p, ULONG n)
+{
+    ULONG o = 7;
+    if (n < 7 || p[0] != 2 || p[3] != 0x20 || p[4])
+        return n;
+    for (ULONG k = 7; k < n;) {
+        ULONG l, t, w;
+        UCHAR *v = p + k + 3, *d = p + o + 3;
+        if (n - k < 3 || (l = p[k + 1] | p[k + 2] << 8) > n - k - 3)
+            return n;
+        t = p[k];
+        w = l;
+        k += 3 + l;
+        if (t == 0x13 && l >= 12 && v[0] == 2 && v[1] && v[3] == 2) { /* max, sets {active, count, masks} */
+            RtlMoveMemory(d + 4, v + 4, 8);
+            d[0] = d[1] = d[2] = d[3] = 1;
+            w = 12;
+        } else if (t == 0x1A && l >= 13 && v[0] == 2 && v[2] && v[3] == 2) { /* max, active, sets {count, masks}, set */
+            RtlMoveMemory(d + 4, v + 4, 8);
+            d[0] = d[1] = d[2] = d[3] = 1;
+            d[12] = 0;
+            w = 13;
+        } else if ((t == 0x14 && l == 2) || ((t == 0x18 || t == 0x1D) && l == 1)) { /* numbers of subscriptions */
+            RtlFillMemory(d, l, 1);
+        } else if ((t == 0x15 || t == 0x16 || t == 0x17 || t == 0x19 || t == 0x1C || t == 0x1E) && l >= 3 && l & 1 &&
+                   v[0] == 2) { /* list with one entry for each */
+            w = 1 + (l - 1) / 2;
+            RtlMoveMemory(d + 1, v + 1, w - 1);
+            d[0] = 1;
+        } else
+            RtlMoveMemory(d, v, l);
+        p[o] = (UCHAR)t;
+        p[o + 1] = (UCHAR)w;
+        p[o + 2] = (UCHAR)(w >> 8);
+        o += 3 + w;
+    }
+    p[5] = (UCHAR)(o - 7);
+    p[6] = (UCHAR)((o - 7) >> 8);
+    return o;
+}
+
+/* The same for the SIM card service: with one subscription wmril.dll also wants a card status (0x2F, 0x32) of one slot, or
+ * it reports no slot at all. The status lists the second slot of the phone even when it is empty; only the first is left. */
+static ULONG OneCard(UCHAR *p, ULONG n)
+{
+    ULONG l, e, i;
+    UCHAR *v;
+    if (n < 7 || !((p[0] == 2 && p[3] == 0x2F) || (p[0] == 4 && p[3] == 0x32)) || p[4])
+        return n;
+    for (ULONG k = 7; n - k >= 3; k += 3 + l) {
+        v = p + k + 3;
+        if ((l = p[k + 1] | p[k + 2] << 8) > n - k - 3)
+            return n;
+        if (p[k] != 0x10) {
+            if (k + 3 + l >= n)
+                return n;
+            continue;
+        }
+        /* four indexes {application, slot}, number of slots, slots {state, PIN 3, error, number of applications,
+         * applications {type, state, personalization 4, length of the name, name, PINs 7}} */
+        if (l < 15 || v[8] < 2)
+            return n;
+        for (e = 15, i = 0; i < v[14]; i++) {
+            if (e + 7 > l || e + 14 + v[e + 6] > l)
+                return n;
+            e += 14 + v[e + 6];
+        }
+        for (i = 0; i < 8; i += 2)
+            if (v[i + 1])
+                v[i] = v[i + 1] = 0xFF;
+        v[8] = 1;
+        RtlMoveMemory(v + e, v + l, n - k - 3 - l);
+        p[k + 1] = (UCHAR)e;
+        p[k + 2] = (UCHAR)(e >> 8);
+        n -= l - e;
+        p[5] = (UCHAR)(n - 7);
+        p[6] = (UCHAR)((n - 7) >> 8);
+        return n;
+    }
+    return n;
+}
+
 static void FromModem(CTX *c, UCHAR *p, ULONG n)
 {
     ULONG type, node, port, confirm, size, dport, off, i;
@@ -741,10 +916,20 @@ static void FromModem(CTX *c, UCHAR *p, ULONG n)
                     ((ULONG UNALIGNED *)k->Buf)[1] = port;
                 }
                 RtlCopyMemory(k->Buf + h, p, size);
+                for (ULONG j = 0; u->Ipc && j < c->SrvCount; j++)
+                    if (c->Srv[j].Node == node && c->Srv[j].Port == port) {
+                        if (c->Srv[j].Svc == 2)
+                            k->Len = h + OneSim(k->Buf + h, size);
+                        else if (c->Srv[j].Svc == 11)
+                            k->Len = h + OneCard(k->Buf + h, size);
+                        break;
+                    }
                 InsertTailList(&u->Rx, &k->Link);
                 u->Count++;
                 if (u->Event)
                     KeSetEvent(u->Event, IO_NO_INCREMENT, FALSE);
+                IpcLog(c, u, '<', node, port, p, size);
+                IpcKick(u);
             }
             break;
         }
@@ -788,6 +973,7 @@ static void FromModem(CTX *c, UCHAR *p, ULONG n)
             if (c->SrvCount < MAX_SRV) {
                 SRV v = {m.A, m.B, m.C, m.D};
                 c->Srv[c->SrvCount++] = v;
+                IpcTell(c, IPC_EVT_SERVER, &v);
             }
             c->LastSrv = NowMs();
             c->Hello = TRUE;
@@ -801,6 +987,7 @@ static void FromModem(CTX *c, UCHAR *p, ULONG n)
             Log(c, "service %u at %u:%x is gone", m.A, m.C, m.D);
             for (i = 0; i < c->SrvCount; i++)
                 if (c->Srv[i].Node == m.C && c->Srv[i].Port == m.D) {
+                    IpcTell(c, IPC_EVT_SERVER_OUT, &c->Srv[i]);
                     c->Srv[i] = c->Srv[--c->SrvCount];
                     break;
                 }
@@ -818,12 +1005,17 @@ static void UsrDrop(USR *u)
     if (u->Event && u->Bound)
         KeSetEvent(u->Event, IO_NO_INCREMENT, FALSE); /* the owner sees at its next read that the service is gone */
     u->Count = 0;
-    u->Bound = u->Raw = u->Offer = FALSE;
+    u->Bound = u->Raw = u->Ipc; /* a router port stays open; it hears that its services are gone */
+    u->Offer = FALSE;
 }
 
 static void UsrFree(USR *u)
 {
     UsrDrop(u);
+    while (u->Used && u->Ipc && !IsListEmpty(&u->Evt))
+        ExFreePoolWithTag(CONTAINING_RECORD(RemoveHeadList(&u->Evt), PKT, Link), TAG);
+    u->EvtCount = 0;
+    u->Bound = u->Raw = u->Ipc = FALSE;
     if (u->Event)
         ObDereferenceObject(u->Event);
     u->Event = NULL;
@@ -832,6 +1024,8 @@ static void UsrFree(USR *u)
 
 static void PipeReset(CTX *c)
 {
+    for (ULONG k = 0; k < c->SrvCount; k++)
+        IpcTell(c, IPC_EVT_SERVER_OUT, &c->Srv[k]);
     for (ULONG k = 0; k < MAX_USR; k++)
         UsrDrop(&c->Usr[k]);
     FsReset(c);
@@ -1138,6 +1332,8 @@ void UsrCreate(WDFDEVICE d, WDFREQUEST r, WDFFILEOBJECT f)
                 u = &c->Usr[k];
                 RtlZeroMemory(u, sizeof *u);
                 InitializeListHead(&u->Rx);
+                InitializeListHead(&u->Evt);
+                u->Ipc = u->Raw = u->Bound = d == IpcDev;
                 u->Used = TRUE;
                 u->File = f;
                 u->Local = PORT_USER + (UsrPort++ & 0xFFF);
@@ -1161,7 +1357,7 @@ void UsrCleanup(WDFFILEOBJECT f)
         if (u->Bound && u->Offer) {
             CTRL m = {R_DEL_SERVER, u->Svc, u->Inst, NODE_LOCAL, u->Local};
             RouterSend(c, R_DEL_SERVER, PORT_CTRL, NODE_ANY, PORT_CTRL, &m, sizeof m);
-        } else if (u->Bound && !u->Raw)
+        } else if (u->Bound && (!u->Raw || (u->Ipc && u->Node)))
             SendCtrl(c, R_DEL_CLIENT, u->Node, NODE_LOCAL, u->Local);
         UsrFree(u);
     }
@@ -1279,14 +1475,142 @@ void UsrWrite(WDFQUEUE q, WDFREQUEST r, size_t len)
             ULONG *a = b, h = u->Raw ? 8 : 0;
             if (n > PIPE_MAX || n <= h)
                 s = STATUS_INVALID_BUFFER_SIZE;
-            else
+            else {
+                if (u->Ipc) {
+                    u->Node = a[0];
+                    IpcLog(c, u, '>', a[0], a[1], (UCHAR *)b + h, (ULONG)n - h);
+                }
                 s = RouterSend(c, R_DATA, u->Local, h ? a[0] : u->Node, h ? a[1] : u->Port, (UCHAR *)b + h,
                                (ULONG)n - h);
+            }
         }
     }
     if (c)
         UsrLeave(c);
     WdfRequestCompleteWithInformation(r, s, NT_SUCCESS(s) ? n : 0);
+}
+
+EVT_WDF_IO_QUEUE_IO_DEVICE_CONTROL IpcIoctl;
+
+void IpcIoctl(WDFQUEUE q, WDFREQUEST r, size_t ol, size_t il, ULONG code)
+{
+    USR *u;
+    CTX *c = UsrEnter(WdfRequestGetFileObject(r), &u);
+    NTSTATUS s = STATUS_DEVICE_NOT_READY;
+    ULONG_PTR info = 0;
+    ULONG *in, *out;
+    if (c && u) {
+        switch (code) {
+        case IOCTL_IPC_OPEN:
+        case IOCTL_IPC_RESUME: /* the modem's confirm requests are answered by this driver */
+        case IOCTL_IPC_CONFIRM:
+            s = STATUS_SUCCESS;
+            break;
+        case IOCTL_IPC_CLOSE: {
+            WDFREQUEST w;
+            while (NT_SUCCESS(WdfIoQueueRetrieveRequestByFileObject(IpcRxQ, u->File, &w)))
+                WdfRequestComplete(w, STATUS_CANCELLED);
+            while (NT_SUCCESS(WdfIoQueueRetrieveRequestByFileObject(IpcEvtQ, u->File, &w)))
+                WdfRequestComplete(w, STATUS_CANCELLED);
+            s = STATUS_SUCCESS;
+            break;
+        }
+        case IOCTL_IPC_LOOKUP: {
+            ULONG svc, inst, mask, max, n = 0, found = 0;
+            s = WdfRequestRetrieveInputBuffer(r, 16, (void **)&in, NULL);
+            if (!NT_SUCCESS(s))
+                break;
+            svc = in[0];
+            inst = in[1];
+            mask = in[2];
+            max = in[3];
+            if (max > 256 || ol != 8 + (size_t)max * sizeof(SRV)) {
+                s = STATUS_INVALID_PARAMETER;
+                break;
+            }
+            s = WdfRequestRetrieveOutputBuffer(r, 8, (void **)&out, NULL);
+            if (!NT_SUCCESS(s))
+                break;
+            for (ULONG pass = 0; pass < 2; pass++) /* the preferred one first */
+                for (ULONG i = 0; i < c->SrvCount; i++)
+                    if (c->Srv[i].Svc == svc && !((c->Srv[i].Inst ^ inst) & mask) &&
+                        (&c->Srv[i] == FindSrv(c, svc)) == !pass) {
+                        if (n < max)
+                            ((SRV *)(out + 2))[n++] = c->Srv[i];
+                        found++;
+                    }
+            out[0] = found;
+            out[1] = n;
+            s = found ? STATUS_SUCCESS : STATUS_NOT_FOUND;
+            info = found ? 8 + n * sizeof(SRV) : 0;
+            if (IPC_LOG)
+                Log(c, "ipc %x looks for service %u instance %x mask %x max %u: %u", u->Local, svc, inst, mask, max, found);
+            break;
+        }
+        case IOCTL_IPC_WAIT_RX:
+        case IOCTL_IPC_WAIT_EVT:
+        case IOCTL_IPC_EVENT:
+            s = WdfRequestForwardToIoQueue(r, code == IOCTL_IPC_WAIT_RX ? IpcRxQ : IpcEvtQ);
+            if (NT_SUCCESS(s)) {
+                IpcKick(u);
+                UsrLeave(c);
+                return;
+            }
+            break;
+        default:
+            s = STATUS_INVALID_DEVICE_REQUEST;
+        }
+    }
+    if (c)
+        UsrLeave(c);
+    WdfRequestCompleteWithInformation(r, s, info);
+}
+
+static void IpcStart(WDFDRIVER drv)
+{
+    DECLARE_CONST_UNICODE_STRING(nm, L"\\Device\\IPC");
+    DECLARE_CONST_UNICODE_STRING(ln, L"\\DosDevices\\IPC");
+    /* system, administrators, local service (RIL host) */
+    DECLARE_CONST_UNICODE_STRING(sd, L"D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;LS)");
+    PWDFDEVICE_INIT in = WdfControlDeviceInitAllocate(drv, &sd);
+    WDFDEVICE d = NULL;
+    WDF_FILEOBJECT_CONFIG f;
+    WDF_IO_QUEUE_CONFIG q;
+    WDF_OBJECT_ATTRIBUTES a;
+    if (!in)
+        return;
+    WdfDeviceInitSetIoType(in, WdfDeviceIoBuffered);
+    WdfDeviceInitSetCharacteristics(in, FILE_DEVICE_SECURE_OPEN, TRUE);
+    WDF_FILEOBJECT_CONFIG_INIT(&f, UsrCreate, NULL, UsrCleanup);
+    WdfDeviceInitSetFileObjectConfig(in, &f, WDF_NO_OBJECT_ATTRIBUTES);
+    if (!NT_SUCCESS(WdfDeviceInitAssignName(in, &nm))) {
+        WdfDeviceInitFree(in);
+        return;
+    }
+    WDF_OBJECT_ATTRIBUTES_INIT(&a);
+    a.ExecutionLevel = WdfExecutionLevelPassive;
+    if (!NT_SUCCESS(WdfDeviceCreate(&in, &a, &d))) {
+        if (in)
+            WdfDeviceInitFree(in);
+        return;
+    }
+    WDF_IO_QUEUE_CONFIG_INIT(&q, WdfIoQueueDispatchManual);
+    if (!NT_SUCCESS(WdfIoQueueCreate(d, &q, WDF_NO_OBJECT_ATTRIBUTES, &IpcRxQ)) ||
+        !NT_SUCCESS(WdfIoQueueCreate(d, &q, WDF_NO_OBJECT_ATTRIBUTES, &IpcEvtQ))) {
+        WdfObjectDelete(d);
+        return;
+    }
+    WDF_IO_QUEUE_CONFIG_INIT_DEFAULT_QUEUE(&q, WdfIoQueueDispatchParallel);
+    q.EvtIoDeviceControl = IpcIoctl;
+    q.EvtIoRead = UsrRead;
+    q.EvtIoWrite = UsrWrite;
+    if (!NT_SUCCESS(WdfDeviceCreateSymbolicLink(d, &ln)) ||
+        !NT_SUCCESS(WdfIoQueueCreate(d, &q, WDF_NO_OBJECT_ATTRIBUTES, NULL))) {
+        WdfObjectDelete(d);
+        return;
+    }
+    IpcDev = d;
+    WdfControlFinishInitializing(d);
 }
 
 static void UsrStart(WDFDRIVER drv, CTX *c)
@@ -1331,6 +1655,7 @@ static void UsrStart(WDFDRIVER drv, CTX *c)
     UsrCtx = c;
     ExReInitializeRundownProtection(&UsrRun);
     WdfControlFinishInitializing(d);
+    IpcStart(drv);
 }
 
 static void UsrStop(CTX *c)
@@ -1344,6 +1669,11 @@ static void UsrStop(CTX *c)
         UsrFree(&c->Usr[k]);
     }
     WdfWaitLockRelease(c->Lock);
+    if (IpcDev) {
+        WDFDEVICE d = IpcDev;
+        IpcDev = NULL;
+        WdfObjectDelete(d);
+    }
     if (UsrDev) {
         WDFDEVICE d = UsrDev;
         UsrDev = NULL;

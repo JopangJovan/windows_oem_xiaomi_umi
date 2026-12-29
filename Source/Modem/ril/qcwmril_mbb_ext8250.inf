@@ -1,0 +1,38 @@
+; Adds the phone parts of Windows to the SDX55 modem: Qualcomm's radio interface library (qcwmril8250.inf), the
+; bus of the Microsoft modem queue (emb.inf) and the RIL host service (RilAdaptation.inf).
+; UMI project, same job as Qualcomm's qcwmril_mbb_ext8250.inf. Not made or supported by Qualcomm.
+[Version]
+Signature="$WINDOWS NT$"
+Class=Extension
+ClassGuid={e2f84ce7-8efa-411c-aa69-97454ca4cb57}
+ExtensionId={5E0F7A3C-3A54-4C5B-8C8E-7C0D5A7B9E11}
+Provider=%Provider%
+DriverVer=12/29/2026,1.0.0.1
+CatalogFile=qcwmril_mbb_ext8250.cat
+PnpLockdown=1
+
+[Manufacturer]
+%Provider%=Models,NTARM64.10.0...17763
+
+[Models.NTARM64.10.0...17763]
+%Desc%=Install,{7DCB3244-C836-4A0C-A1E9-BD68D385AA2B}\QcMbbNetAdapter_MSFT_AR
+
+[Install.NT]
+
+[Install.NT.Components]
+AddComponent=CellInterconnect,,Interconnect
+AddComponent=WMRilSWComponent,,Ril
+AddComponent=RILAdaptation_SoftwareComponent,,Host
+
+[Interconnect]
+ComponentIDs=CellUserModeInterconnect
+
+[Ril]
+ComponentIDs=VEN_QCOM&DEV_WMRIL&PLAT_8250
+
+[Host]
+ComponentIDs=VID_MSHW&PID_0001&SID_0001
+
+[Strings]
+Provider="UMI development"
+Desc="SDX55 WMRil Component Extension"

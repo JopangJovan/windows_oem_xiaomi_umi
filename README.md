@@ -12,9 +12,9 @@ Everything in `Drivers/` is the exact set that runs on the phone (2026-12-29).
 | Feature                | Notes | Status |
 |:-----------------------|:------|:------:|
 | ⌨️ Side buttons        |       | ✅ |
-| ♋ Cellular Calls       | Not supported yet | ❌ |
+| ♋ Cellular Calls       | Windows has the phone line, calls and their sound are not tested | ⚠️ |
 | ♋ Cellular Data        |       | ✅ |
-| ♋ Cellular Texts       | Windows receives them, sending is not tested. Windows 11 has no app for them | ⚠️ |
+| ♋ Cellular Texts       | Windows receives them, sending is not tested | ⚠️ |
 | ♋ Wifi                 |       | ✅ |
 | 📦 UFS                  |       | ✅ |
 | 🔵 Bluetooth            |       | ✅ |
@@ -104,6 +104,9 @@ The GPU driver (`Drivers/GPU`) is Qualcomm's Adreno 690 driver, patched for the 
 | `qcipcmux` | `qcipcmux.sys` (messages between Qualcomm's drivers and this modem, files for its radio) and `qcmdmefs.sys` (answers the modem's file system) | **Our own drivers**, not made or supported by Qualcomm |
 | `qcipcmux` | `qcipcpipe.sys`, `qcefspipe.sys` | **Patched** copies of Qualcomm's `qcqmuxpcie.sys` with other channel numbers (`Source/Modem/make_pipe.py`) |
 | `qcmbbqmi` | `qcmbbqmi.sys`: starts the SIM and translates Windows' mobile network messages (MBIM) for this modem, which only knows QMI. Sits under `qcmbbnetadapter` | **Our own driver**, not made or supported by Qualcomm |
+| `qcwmril8250`, `qcwmril_mbb_ext8250`, `RilAdaptation` | Qualcomm's radio interface for calls and SMS (`WMRil.dll`) and Microsoft's service that runs it | No |
+| `emb` | Microsoft's `CellUserModeInterconnect.sys`, `cellmux` and `rilproxy` | Drivers no, **our own INF**: the interconnect may only run once, or Windows stops with 0x139 |
+| `WindowsPhone/*` | Phone lines, messages, call window and SIM services of the [WOA Project](https://github.com/WOA-Project), MIT license, with files of older Windows builds | Signed again. **Patched**: `CellularLineAdapter.dll` for the phone service of build 22621 (`Source/Modem/ril/patch_line_adapter.py`); one Windows class is left alone in `PhoneLines.inf`; four parts are not installed |
 
 These are test-signed files. Patched files are not official Qualcomm drivers. What was changed, instruction by instruction: [GPU](Source/QualcommGPU/patcher/PATCHES.md), and the scripts in `Source/SoC`.
 
