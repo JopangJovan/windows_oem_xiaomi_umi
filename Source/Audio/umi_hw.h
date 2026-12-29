@@ -123,6 +123,15 @@ u64 umi_sound_get_position(void);
 void umi_sound_reset_position(void);
 BOOLEAN umi_sound_voice(BOOLEAN on);
 void umi_sound_set_volume(s32 db_16_16, BOOLEAN muted);
+u32 umi_sound_attenuation(void);
+
+/* Earpiece (umi_ultra.c) and phone calls (umi_voice.c) */
+#define UMI_PORT_EAR 0xB030u /* RX_CODEC_DMA_RX_0 */
+enum { UMI_CALL_MUTE = 1, UMI_CALL_LOUDSPEAKER = 2, UMI_CALL_ACTIVE = 3 }; /* property numbers for the call window */
+BOOLEAN umi_ear_voice(BOOLEAN on);
+void umi_ear_volume(u32 attenuation);
+void umi_voice_set(u32 what, BOOLEAN on);
+BOOLEAN umi_voice_get(u32 what);
 
 /* Microphone (LPASS TX_MACRO + WCD9380 SoundWire + AFE 0xB037 + ADM TX + ASM READ_V3) */
 BOOLEAN umi_mic_open(void);
@@ -131,6 +140,7 @@ BOOLEAN umi_mic_start_capture(u8 *cyclic_buf, u32 cyclic_size);
 void umi_mic_stop_capture(void);
 u64 umi_mic_get_position(void);
 BOOLEAN umi_mic_voice(BOOLEAN on);
+void umi_mic_bottom(BOOLEAN on);
 void umi_mic_on_read_done(u32 tok, u32 op, const u32 *pay, u32 len);
 
 #ifdef __cplusplus

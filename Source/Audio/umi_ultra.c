@@ -359,6 +359,58 @@ static void elus_ear_off(void)
     wcd_seq(off2, ARRAYSIZE(off2));
 }
 
+/* The earpiece plays the ultrasound and the other side of a phone call; each has its own port, the codec mixes them. */
+static KMUTEX g_ear_lock;
+static u32 g_ear_users;
+static BOOLEAN g_ultra_ear;
+
+static BOOLEAN ear_get(void)
+{
+    KeWaitForSingleObject(&g_ear_lock, Executive, KernelMode, FALSE, NULL);
+    BOOLEAN ok = g_ear_users || elus_ear_path();
+    if (ok)
+        g_ear_users++;
+    KeReleaseMutex(&g_ear_lock, FALSE);
+    return ok;
+}
+
+static void ear_put(void)
+{
+    KeWaitForSingleObject(&g_ear_lock, Executive, KernelMode, FALSE, NULL);
+    if (g_ear_users && !--g_ear_users)
+        elus_ear_off();
+    KeReleaseMutex(&g_ear_lock, FALSE);
+}
+
+BOOLEAN umi_ear_voice(BOOLEAN on)
+{
+    static BOOLEAN used;
+    if (on == used)
+        return TRUE;
+    if (on) {
+        umi_mic_hw();
+        if (!g_wcd_dev_num || !g_lpi_tlmm || !ear_get())
+            return FALSE;
+        if (!elus_afe(UMI_PORT_EAR, 1u, 48000u, 16u)) {
+            ear_put();
+            return FALSE;
+        }
+    } else {
+        elus_afe_stop(UMI_PORT_EAR);
+        ear_put();
+    }
+    used = on;
+    return TRUE;
+}
+
+/* attenuation in 1/8 dB; the codec takes whole dB, -84 is silence */
+void umi_ear_volume(u32 attenuation)
+{
+    u32 db = attenuation / 8u;
+    if (g_rx_macro)
+        umi_wr32(g_rx_macro, 0x414u, (u32)(-(s32)(db > 84u ? 84u : db)) & 0xFFu);
+}
+
 /* Same order as Android's audio service: suspended while the ports start. */
 static BOOLEAN ultra_start(void)
 {
@@ -377,7 +429,8 @@ static BOOLEAN ultra_start(void)
         !elus_afe(ELUS_TX_PORT, 4u, 96000u, 16u))
         return FALSE;
     elus_mic_path();
-    BOOLEAN ok = elus_ear_path() && elus_afe(ELUS_RX_PORT, 1u, 96000u, 16u);
+    g_ultra_ear = ear_get();
+    BOOLEAN ok = g_ultra_ear && elus_afe(ELUS_RX_PORT, 1u, 96000u, 16u);
     umi_sleep_ms(60);
     elus_mic_unmute();
     return ok && elus_set("resume", resume, 3);
@@ -391,7 +444,9 @@ static void ultra_stop(void)
         return;
     elus_set("disable", off, 4);
     mic_apr_cmd("ultra engine off", APR_SVC_AFE, 0, 0x000100D0u, pseudo, 4, 0, NULL);
-    elus_ear_off();
+    if (g_ultra_ear)
+        ear_put();
+    g_ultra_ear = FALSE;
     elus_afe_stop(ELUS_RX_PORT);
     elus_afe_stop(ELUS_TX_PORT);
 }
@@ -461,6 +516,7 @@ void umi_ultra_init(void)
     OBJECT_ATTRIBUTES oa;
     HANDLE th;
     KeInitializeEvent(&g_prox_ev, SynchronizationEvent, FALSE);
+    KeInitializeMutex(&g_ear_lock, 0);
     RtlInitUnicodeString(&name, L"\\Callback\\UmiProximity");
     InitializeObjectAttributes(&oa, &name, OBJ_CASE_INSENSITIVE | OBJ_PERMANENT, NULL,
                                NULL); /* permanent: the name must survive without an open handle */

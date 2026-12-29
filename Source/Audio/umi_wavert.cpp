@@ -596,9 +596,33 @@ static PCPROPERTY_ITEM g_MuteProps[] = {
     {&KSPROPSETID_Audio, KSPROPERTY_AUDIO_CPU_RESOURCES, KSPROPERTY_TYPE_GET, PropCpuResHandler}};
 static PCAUTOMATION_TABLE g_MuteAuto = {sizeof(PCPROPERTY_ITEM), 2, g_MuteProps, 0, 0, NULL, 0, 0, NULL};
 
+/* For the call window: mute and loudspeaker of the running phone call {8E3B7C52-4A1D-4F0B-9C86-6D2F51A07E11} */
+static const GUID g_CallProps = {0x8e3b7c52, 0x4a1d, 0x4f0b, {0x9c, 0x86, 0x6d, 0x2f, 0x51, 0xa0, 0x7e, 0x11}};
+
+static NTSTATUS PropCallHandler(_In_ PPCPROPERTY_REQUEST req)
+{
+    if (req->ValueSize < sizeof(ULONG)) {
+        req->ValueSize = sizeof(ULONG);
+        return STATUS_BUFFER_TOO_SMALL;
+    }
+    if (req->Verb & KSPROPERTY_TYPE_GET) {
+        *(PULONG)req->Value = umi_voice_get(req->PropertyItem->Id) ? 1u : 0u;
+        req->ValueSize = sizeof(ULONG);
+        return STATUS_SUCCESS;
+    }
+    if ((req->Verb & KSPROPERTY_TYPE_SET) && req->PropertyItem->Id != UMI_CALL_ACTIVE) {
+        umi_voice_set(req->PropertyItem->Id, *(PULONG)req->Value ? TRUE : FALSE);
+        return STATUS_SUCCESS;
+    }
+    return STATUS_INVALID_DEVICE_REQUEST;
+}
+
 static PCPROPERTY_ITEM g_TopoFilterProps[] = {
-    {&KSPROPSETID_Jack, KSPROPERTY_JACK_DESCRIPTION, KSPROPERTY_TYPE_GET, PropJackHandler}};
-static PCAUTOMATION_TABLE g_TopoFilterAuto = {sizeof(PCPROPERTY_ITEM), 1, g_TopoFilterProps, 0, 0, NULL, 0, 0, NULL};
+    {&KSPROPSETID_Jack, KSPROPERTY_JACK_DESCRIPTION, KSPROPERTY_TYPE_GET, PropJackHandler},
+    {&g_CallProps, UMI_CALL_MUTE, KSPROPERTY_TYPE_GET | KSPROPERTY_TYPE_SET, PropCallHandler},
+    {&g_CallProps, UMI_CALL_LOUDSPEAKER, KSPROPERTY_TYPE_GET | KSPROPERTY_TYPE_SET, PropCallHandler},
+    {&g_CallProps, UMI_CALL_ACTIVE, KSPROPERTY_TYPE_GET, PropCallHandler}};
+static PCAUTOMATION_TABLE g_TopoFilterAuto = {sizeof(PCPROPERTY_ITEM), 4, g_TopoFilterProps, 0, 0, NULL, 0, 0, NULL};
 
 static PCPIN_DESCRIPTOR g_TopoPins[] = {{0,
                                          0,

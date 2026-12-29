@@ -42,8 +42,8 @@ Everything in `Drivers/` is the exact set that runs on the phone (2026-12-29).
 |:------------------------|:----------------------------------------------------------|:------:|
 | 🔉 Audio Speaker         |                                                           | ✅ |
 | 🔉 Handset Speaker       |                                                           | ✅ |
-| 🎙️ Internal Top Mic     | One of the two microphones works, not known yet which one | ❔ |
-| 🎙️ Internal Bottom Mic  | One of the two microphones works, not known yet which one | ❔ |
+| 🎙️ Internal Top Mic     |                                                           | ✅ |
+| 🎙️ Internal Bottom Mic  |                                                           | ✅ |
 
 #### 🧭 Sensors
 
@@ -122,13 +122,15 @@ These are test-signed files. Patched files are not official Qualcomm drivers. Wh
   2. Install all packages in `Drivers\Modem` with `pnputil /add-driver <inf> /install`.
   3. Delete `umi-modem.install`, create an empty file `umi-modem.on` in the same place and restart. To switch the modem off again, delete `umi-modem.on`.
   4. For calls, let three services start with Windows (they are not set by the packages yet): `sc config RILAdaptation start= auto`, `sc config MobileNetworkingService start= auto`, `sc config PhoneSvc start= auto`.
+  5. For the call window, copy `Apps\CallWindow\CallWindow.exe` to `C:\Program Files\CallWindow` and put a shortcut to it into the startup folder (`shell:startup`). It stays hidden until there is a call. Without it, a Windows like tiny11 shows nothing to end a call with.
   - Later, never install or update these packages while the modem runs, the phone can reset. Delete `umi-modem.on` and restart first.
 
 ## Known limits
 
 - The GPU always runs at 587 MHz, and a GPU hang ends in a blue screen.
 - After a restart within about 100 seconds of the start, the GPU stays off once: its driver only counts a start as good after 60 seconds. `sc config QCDX start= demand` and a restart bring it back.
-- Calls: the SIM must be in slot 1. The sound uses the speakers, and echo removal is off (not tested yet), so the other side may hear itself.
+- Calls: the SIM must be in slot 1. Echo removal is off, so on loudspeaker the other side may hear itself. Windows recordings use the top microphone; the bottom one is used for calls on the earpiece.
+- At the ear the screen turns black and ignores touches, but the display itself stays on, because standby is not stable yet.
 - The modem is not switched off cleanly when Windows shuts down yet.
 - Mobile data was tested with one operator on LTE (Indonesia, IPv4). 5G is shown as LTE. A SIM with a PIN is not tested.
 - 32-bit programs still get the unpatched Adreno 690 Direct3D files.
@@ -144,6 +146,7 @@ These are test-signed files. Patched files are not official Qualcomm drivers. Wh
 | `Source/QualcommGPU` | GPU patches (list, patcher script), our display and power code, test programs |
 | `Source/SoC` | Patch and build scripts of the Qualcomm SoC drivers |
 | `Source/Audio`, `Battery`, `Bluetooth`, `Haptics`, `Modem`, `Sensors`, `Touch` | Our own drivers |
+| `Source/CallWindow` | Our own app (not a driver): the call window with accept, mute, loudspeaker, keypad, hold and end call. Built on the phone with `build.cmd` |
 | `Source/GPU`, `Source/Buttons` | Old drivers, no longer used |
 
 `Source/add_firmware.py` puts the firmware into the driver packages.

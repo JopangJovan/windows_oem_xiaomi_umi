@@ -694,6 +694,12 @@ u64 umi_sound_get_position(void)
     return sz ? (pos % sz) : 0;
 }
 
+/* what the volume keys ask for, in 1/8 dB below full */
+u32 umi_sound_attenuation(void)
+{
+    return (u32)InterlockedCompareExchange(&g_vol_atten, 0, 0);
+}
+
 void umi_sound_set_volume(s32 db_16_16, BOOLEAN muted)
 {
     /* Windows volume is in 1/65536 dB (-96*65536 .. 0). CS35L41 attenuation is in 1/8 dB (0 .. 816). */

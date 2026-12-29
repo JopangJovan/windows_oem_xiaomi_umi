@@ -82,6 +82,8 @@ static BOOLEAN g_ready;
 static u8 *g_mailbox;
 static u16 g_mvm, g_cvs, g_cvp;
 static BOOLEAN g_enabled, g_attached, g_started;
+static volatile LONG g_mute, g_loud, g_active; /* the first two: asked for by the call window */
+static u16 g_out = UMI_PORT_EAR;               /* where the other side is heard */
 
 /* ---- messages that nobody waited for (shown by the call thread) ---- */
 static struct {
@@ -244,7 +246,7 @@ static BOOLEAN cvp_create(u32 tx_topology, u32 rx_topology)
         u32 rx_topology, profile, mode;
         u16 echo_port;
         char name[20];
-    } c = {2, PORT_MIC, tx_topology, PORT_SPEAKER, rx_topology, 0x0001135Eu, 0x00010F7Cu, 0xFFFFu, {0}};
+    } c = {2, PORT_MIC, tx_topology, g_out, rx_topology, 0x0001135Eu, 0x00010F7Cu, 0xFFFFu, {0}};
 
     return cmd("vocproc create", SVC_CVP, 0, CMD_CVP_CREATE_V3, &c, sizeof(c), &g_cvp);
 }
@@ -252,6 +254,7 @@ static BOOLEAN cvp_create(u32 tx_topology, u32 rx_topology)
 /* 0 speaker, 1 microphone, 2 echo reference (= speaker) */
 static void cvp_format(u32 which)
 {
+    u32 channels = which == 1 || g_out == UMI_PORT_EAR ? 1u : 2u;
     static const u32 channel_param[3] = {0x1328Fu, 0x1328Eu, 0x13290u}, media_param[2] = {0x13254u, 0x13253u};
 
     struct {
@@ -261,7 +264,7 @@ static void cvp_format(u32 which)
         u16 size, reserved;
         u32 channels, bits;
         u8 map[CHANNELS];
-    } c = {0, 0, 12 + 8 + CHANNELS, MODULE_CVD, channel_param[which], 8 + CHANNELS, 0, which == 1 ? 1u : 2u, 16, {0}};
+    } c = {0, 0, 12 + 8 + CHANNELS, MODULE_CVD, channel_param[which], 8 + CHANNELS, 0, channels, 16, {0}};
 
     struct {
         u32 handle;
@@ -280,21 +283,21 @@ static void cvp_format(u32 which)
            0,
            which < 2 ? media_param[which] : 0,
            12 + CHANNELS,
-           which == 1 ? PORT_MIC : PORT_SPEAKER,
-           which == 1 ? 1 : 2,
+           which == 1 ? PORT_MIC : g_out,
+           (u16)channels,
            16,
            RATE,
            {0}};
 
     c.map[0] = m.map[0] = 1; /* one channel; left, right */
-    c.map[1] = m.map[1] = which == 1 ? 0 : 2;
+    c.map[1] = m.map[1] = channels == 1 ? 0 : 2;
     cmd(which == 1 ? "microphone channels" : "speaker channels", SVC_CVP, g_cvp, CMD_SET_PARAM_V2, &c, sizeof(c), NULL);
     if (which < 2)
         cmd(which ? "microphone format" : "speaker format", SVC_CVP, g_cvp, CMD_SET_PARAM_V3, &m, sizeof(m), NULL);
 }
 
-/* the call has one channel, the speaker port two */
-static void cvp_stereo(void)
+/* the call has one channel, the speaker port two, the earpiece one */
+static void cvp_output(void)
 {
     struct {
         u32 handle;
@@ -305,7 +308,12 @@ static void cvp_stereo(void)
         u16 bits, channels, map[CHANNELS];
     } c = {0, 0, 12 + 8 + 2 * CHANNELS, MODULE_MFC, PARAM_MFC_OUTPUT, 8 + 2 * CHANNELS, 0, RATE, 16, 2, {1, 2}};
 
-    cmd("speaker stereo", SVC_CVP, g_cvp, CMD_SET_PARAM_V2, &c, sizeof(c), NULL);
+    if (g_out == UMI_PORT_EAR) {
+        c.channels = 1;
+        c.map[1] = 0;
+    }
+
+    cmd("speaker output", SVC_CVP, g_cvp, CMD_SET_PARAM_V2, &c, sizeof(c), NULL);
 }
 
 static BOOLEAN set_mailbox(void)
@@ -373,36 +381,88 @@ static void call_stop(void)
     if (g_mvm)
         cmd("manager destroy", SVC_MVM, g_mvm, CMD_DESTROY, NULL, 0, NULL);
     g_cvs = g_mvm = 0;
+    umi_mic_bottom(FALSE);
     umi_mic_voice(FALSE);
     umi_sound_voice(FALSE);
+    umi_ear_voice(FALSE);
+    g_mute = g_loud = g_active = 0; /* the next call starts on the earpiece, not muted */
+}
+
+/* our microphone in the call */
+static void send_mute(BOOLEAN on)
+{
+    u16 c[3] = {0, on ? 1 : 0, 0}; /* direction 0 = to the other side, state, at once */
+    cmd(on ? "mute" : "unmute", SVC_CVS, g_cvs, CMD_MUTE, c, sizeof(c), NULL);
+}
+
+/* turns on the wanted output, falls back to the loudspeaker */
+static BOOLEAN output_start(BOOLEAN loud)
+{
+    if (!loud) {
+        umi_sound_voice(FALSE);
+        g_out = UMI_PORT_EAR;
+        if (umi_ear_voice(TRUE)) {
+            umi_ear_volume(umi_sound_attenuation());
+            umi_mic_bottom(TRUE);
+            return TRUE;
+        }
+        umi_log("voice: earpiece not there\n");
+    }
+    umi_ear_voice(FALSE);
+    umi_mic_bottom(FALSE);
+    g_out = PORT_SPEAKER;
+    return umi_sound_voice(TRUE);
+}
+
+void umi_voice_set(u32 what, BOOLEAN on)
+{
+    if (!g_ready || !g_call)
+        return;
+    InterlockedExchange(what == UMI_CALL_MUTE ? &g_mute : &g_loud, on ? 1 : 0);
+    KeSetEvent(&g_call_ev, IO_NO_INCREMENT, FALSE);
+}
+
+BOOLEAN umi_voice_get(u32 what)
+{
+    return (what == UMI_CALL_MUTE ? g_mute : what == UMI_CALL_LOUDSPEAKER ? g_loud : g_active) != 0;
 }
 
 /* connects speaker and microphone to the open session */
 static BOOLEAN path_start(u32 tx_topology)
 {
-    u16 unmute[3] = {0, 0, 0}; /* direction 0 = to the other side, not muted, at once */
     if (!cvp_ready(tx_topology, TOPOLOGY_RX_DEFAULT))
         return FALSE;
-    cvp_stereo();
+    cvp_output();
     g_enabled = cmd("vocproc enable", SVC_CVP, g_cvp, CMD_CVP_ENABLE, NULL, 0, NULL);
     g_attached = g_enabled && cmd("vocproc attach", SVC_MVM, g_mvm, CMD_ATTACH_VOCPROC, &g_cvp, 2, NULL);
-    cmd("unmute", SVC_CVS, g_cvs, CMD_MUTE, unmute, sizeof(unmute), NULL);
+    send_mute(g_mute != 0);
     g_started = g_attached && cmd("start", SVC_MVM, g_mvm, CMD_START_VOICE, NULL, 0, NULL);
     if (!g_started)
         path_stop();
     return g_started;
 }
 
+/* a call must not stay silent: if the earpiece does not work, the loudspeaker is taken */
+static BOOLEAN output_connect(BOOLEAN loud)
+{
+    BOOLEAN ok = output_start(loud) && path_start(TOPOLOGY_NONE);
+    if (!ok && g_out == UMI_PORT_EAR)
+        ok = output_start(TRUE) && path_start(TOPOLOGY_NONE);
+    umi_log("voice: call sound over %s: %s\n", g_out == UMI_PORT_EAR ? "the earpiece" : "the loudspeaker",
+            ok ? "ok" : "FAILED");
+    return ok;
+}
+
 static BOOLEAN call_start(void)
 {
     u8 yes = 1;
-    BOOLEAN mic = umi_mic_voice(TRUE), speaker = umi_sound_voice(TRUE);
-    umi_log("voice: call sound starts (microphone %u, speaker %u)\n", mic, speaker);
+    BOOLEAN mic = umi_mic_voice(TRUE);
+    umi_log("voice: call sound starts (microphone %u)\n", mic);
     if (!cmd("manager create", SVC_MVM, 0, CMD_MVM_CREATE, g_session, sizeof(g_session), &g_mvm) ||
         !cmd("stream create", SVC_CVS, 0, CMD_CVS_CREATE, g_session, sizeof(g_session), &g_cvs) ||
         !cmd("dual control", SVC_MVM, g_mvm, CMD_DUAL_CONTROL, &yes, 1, NULL))
         return FALSE;
-    return path_start(TOPOLOGY_NONE);
+    return output_connect(g_loud != 0);
 }
 
 /* What the two chips wrote so far: only whether and where, never the contents. */
@@ -426,7 +486,7 @@ static void show_mailbox(void)
 
 static void CallThread(PVOID context)
 {
-    BOOLEAN on = FALSE;
+    BOOLEAN on = FALSE, mute = FALSE, loud = FALSE;
     u32 ticks = 0;
     UNREFERENCED_PARAMETER(context);
     cmd("version", SVC_MVM, 0, CMD_VERSION, NULL, 0, NULL);
@@ -440,7 +500,11 @@ static void CallThread(PVOID context)
         if (g_call && !on) {
             on = TRUE;
             ticks = 0;
-            if (!call_start())
+            mute = g_mute != 0;
+            loud = g_loud != 0;
+            if (call_start())
+                g_active = 1;
+            else
                 call_stop(); /* not tried again during this call */
         } else if (!g_call && on) {
             show_mailbox();
@@ -449,7 +513,20 @@ static void CallThread(PVOID context)
             umi_log("voice: call sound ended, router messages lost %d\n", g_lost);
         }
         if (on && g_cvp) {
-            umi_sound_voice(TRUE);
+            if (loud != (g_loud != 0)) {
+                loud = !loud;
+                path_stop();
+                mute = g_mute != 0;
+                output_connect(loud);
+            }
+            if (mute != (g_mute != 0)) {
+                mute = !mute;
+                send_mute(mute);
+            }
+            if (g_out == UMI_PORT_EAR)
+                umi_ear_volume(umi_sound_attenuation());
+            else
+                umi_sound_voice(TRUE);
             if (++ticks % 25 == 5)
                 show_mailbox();
         }

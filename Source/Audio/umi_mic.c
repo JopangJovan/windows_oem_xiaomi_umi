@@ -58,6 +58,8 @@
 #define TX_TOP_CSR_FREQ_MCLK 0x0090u
 #define TX_ADC_MUX0_CFG0     0x0100u
 #define TX_ADC_MUX0_CFG1     0x0104u
+#define MIC_BOTTOM           1u /* codec ADC1, input 1 */
+#define MIC_TOP              4u /* codec ADC4, input 5 (Android: speaker-mic) */
 #define TX0_PATH_CTL         0x0400u
 #define TX0_PATH_CFG0        0x0404u
 #define TX0_VOL_CTL          0x040Cu
@@ -493,7 +495,7 @@ static void mic_init_hw(void)
     /* Configure TX_MACRO DEC0 -> TX_CDC_DMA_TX_3 (SWR_MIC, UNMUTED!) */
     if (g_tx_macro) {
         umi_wr32(g_tx_macro, TX_ADC_MUX0_CFG1, 0x01u); /* SWR_MIC */
-        umi_wr32(g_tx_macro, TX_ADC_MUX0_CFG0, 0x04u); /* Test ADC3 (WCD9380 ADC4 INP5 = speaker-mic) first! */
+        umi_wr32(g_tx_macro, TX_ADC_MUX0_CFG0, MIC_TOP);
         umi_wr32(g_tx_macro, TX0_PATH_CFG0, 0x50u);    /* CF_MIN_3DB_150HZ (2<<5) | HPF_EN (0x10) */
         umi_wr32(g_tx_macro, TX0_VOL_CTL, 0x00u);      /* 0 dB (TX_DEC0 Volume=84) */
         umi_wr32(g_tx_macro, TX0_PATH_CTL, 0x34u);     /* CLK EN (bit 5), MUTE (bit 4=1), 48kHz (4) */
@@ -728,6 +730,13 @@ void umi_mic_hw(void)
 }
 
 /* Only the call thread calls this. */
+/* Like Android: bottom microphone with the earpiece, top microphone for everything else. */
+void umi_mic_bottom(BOOLEAN on)
+{
+    if (g_mic_hw_ready && g_tx_macro)
+        umi_wr32(g_tx_macro, TX_ADC_MUX0_CFG0, on ? MIC_BOTTOM : MIC_TOP);
+}
+
 BOOLEAN umi_mic_voice(BOOLEAN on)
 {
     static BOOLEAN used;
