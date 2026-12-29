@@ -104,6 +104,7 @@ typedef struct _TOUCH_CTX {
     ULONG ActiveMask;
     ULONG Suspect; /* an event may have been lost: a finger could be stuck */
     ULONGLONG LastEvent, LastReport, RateStart;
+    BOOLEAN Pending;  /* a position was held back, the timer sends it */
     ULONG RateN;
 } TOUCH_CTX, *PTOUCH_CTX;
 
@@ -272,6 +273,10 @@ static NTSTATUS FtsStart(PTOUCH_CTX c)
     return STATUS_SUCCESS;
 }
 
+/* The panel measures about 175 times a second. Windows handles every report of a finger that resizes a window one by one
+ * and falls seconds behind, so moves are sent at about the rate of the 90 Hz display (every second one). */
+#define MOVE_INTERVAL 95000ULL /* 100 ns units */
+
 /* Sends one frame with all fingers that are down or were lifted. Lock held. */
 static void SendFrame(PTOUCH_CTX c, ULONG lifted)
 {
@@ -358,7 +363,7 @@ static NTSTATUS Drain(PTOUCH_CTX c)
 {
     const UCHAR fifo = 0x86u;
     UCHAR ev[FTS_EVENT * 16];
-    ULONG lifted = 0;
+    ULONG lifted = 0, before = c->ActiveMask;
     BOOLEAN dirty = FALSE;
     NTSTATUS st = STATUS_SUCCESS;
     for (ULONG round = 0; round < 8u; round++) {
@@ -392,10 +397,13 @@ static NTSTATUS Drain(PTOUCH_CTX c)
         if (c->BusErrors < 20u || !(c->BusErrors % 500u))
             TouchLog("bus error %08x (%u)\n", st, c->BusErrors);
     }
-    if (dirty)
-        SendFrame(c, lifted);
+    if (dirty) {
+        c->Pending = !lifted && c->ActiveMask == before && KeQueryInterruptTime() - c->LastReport < MOVE_INTERVAL;
+        if (!c->Pending)
+            SendFrame(c, lifted);
+    }
     if (c->ActiveMask)
-        WdfTimerStart(c->Timer, WDF_REL_TIMEOUT_IN_MS(50));
+        WdfTimerStart(c->Timer, WDF_REL_TIMEOUT_IN_MS(c->Pending ? 10 : 50));
     else
         c->Suspect = 0;
     return st;
@@ -432,8 +440,9 @@ static VOID EvtTimer(WDFTIMER Timer)
             c->ActiveMask = 0;
             c->Suspect = 0;
             SendFrame(c, lifted);
-        } else if (now - c->LastReport > 450000ULL)
+        } else if (c->Pending || now - c->LastReport > 450000ULL)
             SendFrame(c, 0);
+        c->Pending = FALSE;
     }
     if (c->ActiveMask)
         WdfTimerStart(Timer, WDF_REL_TIMEOUT_IN_MS(50));

@@ -102,6 +102,17 @@ DefinitionBlock ("", "SSDT", 2, "UMI", "SOCBUS  ", 0x00000002)
                 0x79, 0x00
             })
         }
+        Device (UIRB)   /* infrared transmitter: irspi. QUP0 SE2 = spi@988000, GPIO 116. Clocks: UmiBusDxe */
+        {
+            Name (_HID, "UMI000C")
+            Name (_UID, Zero)
+            Name (_DEP, Package () { \_SB.PEP0, \_SB.GIO0 })
+            Name (_CRS, ResourceTemplate ()
+            {
+                Memory32Fixed (ReadWrite, 0x00988000, 0x00004000)
+                Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive) { 0x27B }
+            })
+        }
         Device (UTCH)   /* touchscreen: umi-touch */
         {
             Name (_HID, "UMI0003")

@@ -6,7 +6,7 @@
   VERSION_STRING                 = 1.0
 
 [Binaries]
-  ASL|DSDT.umi-kona-v16.aml
+  ASL|DSDT.umi-kona-v18.aml
   ASL|SSDT.aml
   ASL|APIC.pcie-modem.aml
   ASL|Kona/CSRT.aml
