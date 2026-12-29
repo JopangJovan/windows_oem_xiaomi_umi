@@ -828,6 +828,20 @@ if (
         + '\r\n\r\n[QCDX_UmiService]\r\nHKR,, UmiAutoStart, %REG_DWORD%, 1\r\n\r\n[QCDX.Files.Zap]\r\n'
         + ''.join(z + '\r\n' for z in Z)
     )
+# 32-bit programs: Windows only loads a 32-bit GPU driver that is listed here. The 32-bit copies were made for the Adreno 690 and send draws with
+# empty shaders to the 650, which stops the GPU (Microsoft Store is 32-bit ARM). A copy that is not adapted is therefore not listed: Windows then
+# draws these programs on the processor. An update must also remove the entries of older versions.
+WOW = {'UserModeDriverNameWow': '--wow-x86' in sys.argv, 'UserModeDriverNameWow2': '--wow-arm' in sys.argv}
+gone = [v for v, listed in WOW.items() if not listed]
+for v in gone:
+    t, n_ = re.subn(rf'(?m)^HKR,, {v},[^\r\n]*\r?\n', '', t)
+    assert n_ == 1, (v, n_)
+if gone:
+    t, n_ = re.subn(
+        r'(?m)^(AddReg[ \t]*=[^\r\n]*QCDX_SoftwareDeviceSettings[^\r\n]*)(\r?\n)', r'\1\2DelReg       = QCDX_No32BitDriver\2', t
+    )
+    assert n_ == 3, n_
+    t = t.rstrip() + '\r\n\r\n[QCDX_No32BitDriver]\r\n' + ''.join(f'HKR,, {v}\r\n' for v in gone)
 (O / 'qcdx8280.inf').write_bytes(
     b'\xff\xfe' + t.lstrip('\ufeff').replace(old, f'DriverVer = 12/25/2026,30.0.4375.{rev}').encode('utf-16le')
 )

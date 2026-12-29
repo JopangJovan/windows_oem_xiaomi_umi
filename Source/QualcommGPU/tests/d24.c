@@ -18,9 +18,9 @@ static void pr(const char *f, ...)
 {
     char b[400];
     va_list a;
-    va_start(a, f);
+    __builtin_va_start(a, f);
     int n = wvsprintfA(b, f, a);
-    va_end(a);
+    __builtin_va_end(a);
     DWORD w;
     WriteFile(GetStdHandle(STD_OUTPUT_HANDLE), b, n, &w, 0);
 }

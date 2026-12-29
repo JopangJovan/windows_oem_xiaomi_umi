@@ -286,14 +286,16 @@ static BOOLEAN rpmh_send(ULONG address, ULONG value)
     return t < 1000u;
 }
 
-/* up: cache first, then memory; down the other way round. Down only withdraws this vote. */
+/* up: cache first, then memory; down the other way round. Down leaves the smallest vote instead of none, as Linux does (keepalive): devices
+ * that read memory by themselves, such as the 5G modem, need the path while the processors rest. */
+#define VOTE_FLOOR ((3u << 29) | (1u << 14) | 1u)
 static BOOLEAN memory_speed(BOOLEAN fast)
 {
     BOOLEAN ok;
     if (!rsc)
         return FALSE;
     ok = fast ? rpmh_send(acv, VOTE(8u)) && rpmh_send(sh0, VOTE(0x3FFFu)) && rpmh_send(mc0, VOTE(0x3FFFu))
-              : rpmh_send(mc0, 1u << 30) && rpmh_send(sh0, 1u << 30);
+              : rpmh_send(mc0, VOTE_FLOOR) && rpmh_send(sh0, VOTE_FLOOR);
     if (!ok)
         ++memory_misses;
     return ok;
