@@ -209,6 +209,7 @@ enum {
     GLINK_SIGNALS = 15,
 };
 
+#define THEIR_INTENTS       128u /* the DSP offers 64 small ones at once and larger ones on request */
 #define APR_ACCEPTED        0x000100BEu
 #define APR_DOMAIN_ADSP     4u
 #define APR_DOMAIN_APPS     5u
@@ -234,7 +235,7 @@ typedef struct {
     const char *name;
     u32 ours, theirs;
     BOOLEAN asked, acked, open, req_ans, req_ok;
-    GLINK_THEIR_INTENT their_intents[64];
+    GLINK_THEIR_INTENT their_intents[THEIR_INTENTS];
     GLINK_OUR_INTENT our_intents[24];
     u32 our_intent_count;
 } GLINK_CHAN;
@@ -798,7 +799,7 @@ static void glink_pump_locked(void)
             if (ch) {
                 for (u32 i = 0; i < m.param2; i++) {
                     glink_peek(words, 8 + 8 * i, 8);
-                    for (u32 n = 0; n < 64; n++) {
+                    for (u32 n = 0; n < THEIR_INTENTS; n++) {
                         if (!ch->their_intents[n].there || ch->their_intents[n].id == words[1]) {
                             ch->their_intents[n].there = TRUE;
                             ch->their_intents[n].in_use = FALSE;
@@ -814,7 +815,7 @@ static void glink_pump_locked(void)
         case GLINK_DONE:
         case GLINK_DONE_REUSE:
             if (ch) {
-                for (u32 n = 0; n < 64; n++) {
+                for (u32 n = 0; n < THEIR_INTENTS; n++) {
                     if (ch->their_intents[n].there && ch->their_intents[n].id == m.param2) {
                         ch->their_intents[n].in_use = FALSE;
                         ch->their_intents[n].there = (m.cmd == GLINK_DONE_REUSE);
@@ -920,7 +921,7 @@ static BOOLEAN glink_send(GLINK_CHAN *ch, const void *data, u32 len, u32 ms)
         }
         int found = -1;
         BOOLEAN fits = FALSE;
-        for (u32 n = 0; n < 64; n++) {
+        for (u32 n = 0; n < THEIR_INTENTS; n++) {
             if (!ch->their_intents[n].there || ch->their_intents[n].size < len)
                 continue;
             fits = TRUE;

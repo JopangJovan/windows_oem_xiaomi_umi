@@ -83,7 +83,7 @@ static void elus_show(void)
         for (u32 i = 3; i < last; i += 8)
             umi_log("ultra:    %3u: %08x %08x %08x %08x %08x %08x %08x %08x\n", i - 3u, w[i], w[i + 1], w[i + 2],
                     w[i + 3], w[i + 4], w[i + 5], w[i + 6], w[i + 7]);
-        if (w[1] == 3u && w[3] == 1u && n > 9u && w[6] == 0x656E6F4Eu)
+        if (w[1] == 3u && w[3] && n > 9u && w[6] == 0x656E6F4Eu) /* w[3] counts the reports from 1 */
             elus_report(w[9]);
         g_elus_shown++;
     }
@@ -117,6 +117,9 @@ static BOOLEAN elus_afe(u16 port, u16 mask, u32 rate, u32 bits)
     pkt[9] = bits;
     pkt[10] = 1u | ((u32)mask << 16);
     u16 st[2] = {port, 0};
+    /* no extra delay: port, payload size, address (none), module, parameter, size, version, delay in us */
+    u32 delay[4 + 3 + 2] = {port | ((12u + 8u) << 16), 0, 0, 0, AFE_MOD_AUDIO_DEV_IF, 0x00010243u, 8u, 1u, 0u};
+    mic_apr_cmd("ultra AFE delay", APR_SVC_AFE, 0, AFE_CMD_SET_PARAM2, delay, sizeof delay, 0, NULL);
     BOOLEAN a = mic_apr_cmd("ultra AFE cfg", APR_SVC_AFE, 0, AFE_CMD_SET_PARAM2, pkt, sizeof pkt, 0, NULL);
     BOOLEAN b = a && mic_apr_cmd("ultra AFE start", APR_SVC_AFE, 0, AFE_CMD_START, st, sizeof st, 0, NULL);
     umi_log("ultra: port 0x%x cfg=%u start=%u\n", port, a ? 1u : 0u, b ? 1u : 0u);
@@ -356,9 +359,11 @@ static void elus_ear_off(void)
     wcd_seq(off2, ARRAYSIZE(off2));
 }
 
+/* Same order as Android's audio service: suspended while the ports start. */
 static BOOLEAN ultra_start(void)
 {
     static const s32 on[4] = {1, 0, 0, 0}, mode[3] = {5, 725, 0};
+    static const s32 ramp[4] = {-1, 0, 0, 0}, suspend[3] = {32, 1, 0}, resume[3] = {32, 0, 0};
     static const u16 pseudo[2] = {0x8001, 1};
     umi_mic_hw();
     if (!g_wcd_dev_num || !g_tx_macro || !g_lpi_tlmm) {
@@ -366,16 +371,16 @@ static BOOLEAN ultra_start(void)
         return FALSE;
     }
     /* enable has to come before the pseudo port: the firmware only creates its engine then */
-    BOOLEAN ok = elus_set("enable", on, 4) && elus_set("mode", mode, 3) &&
-                 mic_apr_cmd("ultra engine", APR_SVC_AFE, 0, 0x000100CFu, pseudo, 4, 0, NULL) &&
-                 elus_afe(ELUS_TX_PORT, 4u, 96000u, 16u);
-    if (!ok)
+    if (!elus_set("enable", on, 4) || !elus_set("mode", mode, 3) ||
+        !mic_apr_cmd("ultra engine", APR_SVC_AFE, 0, 0x000100CFu, pseudo, 4, 0, NULL) ||
+        !elus_set("ramp down", ramp, 4) || !elus_set("suspend", suspend, 3) ||
+        !elus_afe(ELUS_TX_PORT, 4u, 96000u, 16u))
         return FALSE;
     elus_mic_path();
-    ok = elus_ear_path() && elus_afe(ELUS_RX_PORT, 1u, 96000u, 16u);
+    BOOLEAN ok = elus_ear_path() && elus_afe(ELUS_RX_PORT, 1u, 96000u, 16u);
     umi_sleep_ms(60);
     elus_mic_unmute();
-    return ok;
+    return ok && elus_set("resume", resume, 3);
 }
 
 static void ultra_stop(void)

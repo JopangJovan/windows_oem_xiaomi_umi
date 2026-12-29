@@ -53,7 +53,7 @@ Everything in `Drivers/` is the exact set that runs on the phone (2026-12-29).
 | 🧭 Gyroscope      |          | ✅ |
 | 🧭 Light sensor   |          | ✅ |
 | 🧭 Magnetometer   |          | ✅ |
-| 🧭 Proximity      | Untested | ⚠️ |
+| 🧭 Proximity      |          | ✅ |
 | 🧭 Compass        |          | ✅ |
 | 🧭 Gravity        |          | ✅ |
 | 🧭 Barometer      |          | ✅ |
