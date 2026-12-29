@@ -18,7 +18,7 @@ Signature   = "$WINDOWS NT$"
 Class       = System
 ClassGuid   = {4d36e97d-e325-11ce-bfc1-08002be10318}
 Provider    = %QC%
-DriverVer   = 12/26/2026, 1.0.2100.10
+DriverVer   = 12/28/2026, 1.0.2100.11
 CatalogFile = qcsmmu0_umi.cat
 PnpLockdown = 1
 
@@ -351,7 +351,7 @@ AddService = qcsmmu0, %SPSVCINST_ASSOCSERVICE%, SMMU_Service_Inst
 [SMMU_Service_Inst_RS3]
 DisplayName   = %SMMU.SVCDESC%
 ServiceType   = 1               ; SERVICE_KERNEL_DRIVER
-StartType     = 4               ; test build: started by hand
+StartType     = 3               ; SERVICE_DEMAND_START
 ErrorControl  = 0               ; SERVICE_ERROR_NORMAL
 ServiceBinary = %13%\qcsmmurs38250.sys
 AddReg        = SMMU_SoftwareDeviceSettings, SMMU_Hardware_Registry_Base_RS3
@@ -359,7 +359,7 @@ AddReg        = SMMU_SoftwareDeviceSettings, SMMU_Hardware_Registry_Base_RS3
 [SMMU_Service_Inst]
 DisplayName   = %SMMU.SVCDESC%
 ServiceType   = 1               ; SERVICE_KERNEL_DRIVER
-StartType     = 4               ; test build: started by hand
+StartType     = 3               ; SERVICE_DEMAND_START
 ErrorControl  = 0               ; SERVICE_ERROR_NORMAL
 ServiceBinary = %13%\qcsmmu8250.sys
 AddReg        = SMMU_SoftwareDeviceSettings, SMMU_Hardware_Registry_Base

@@ -1,6 +1,6 @@
 #!/bin/bash
 # Builds signed driver packages (KMDF 1.31). Run inside the umi-woa-dev container with the workspace at /ws:
-#   bash /ws/windows_oem_xiaomi_umi/Source/build.sh all            (or: audio battery bluetooth buttons haptics modem sensors touch)
+#   bash /ws/windows_oem_xiaomi_umi/Source/build.sh all            (or: audio battery bluetooth buttons haptics modem mbb sensors touch)
 # Result: Source/<Name>/out. ULTRA_TEST=1 adds the ultrasound test commands to the audio driver (never for a release).
 # Not built here: the GPU package (QualcommGPU/build), the power driver (SoC/qcpep/build.sh) and the NPU test (NPU/).
 set -eo pipefail
@@ -134,6 +134,15 @@ build_modem() {
         modem_pr 'DriverData\Qualcomm\rfs\readonly\firmware\image\modem_pr'
 }
 
+build_mbb() { # second package of the folder Modem
+    mkdir -p "$SRC/Modem/mbb"
+    clean Modem/mbb
+    cp "$SRC"/Modem/qcmbbqmi.c "$SRC"/Modem/qcmbbqmi.inf "$SRC/Modem/mbb/"
+    driver Modem/mbb qcmbbqmi FxDriverEntry qcmbbqmi.c ""
+    package Modem/mbb qcmbbqmi '{7DCB3244-C836-4A0C-A1E9-BD68D385AA2B}\QcMbbNetAdapter_MSFT_AR'
+    rm "$SRC"/Modem/mbb/qcmbbqmi.*
+}
+
 build_sensors() {
     clean Sensors
     driver Sensors umi-sensors FxDriverEntry \
@@ -147,7 +156,7 @@ build_touch() {
     package Touch umi-touch 'ACPI\UMI0003'
 }
 
-ALL="audio battery bluetooth buttons haptics modem sensors touch"
+ALL="audio battery bluetooth buttons haptics modem mbb sensors touch"
 [ $# -gt 0 ] || { sed -n '2,5p' "$0"; exit 1; }
 [ "$1" != all ] || set -- $ALL
 trap 'rm -rf "$TMP"' EXIT

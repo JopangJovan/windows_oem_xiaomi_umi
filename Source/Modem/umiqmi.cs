@@ -1,5 +1,7 @@
 // umiqmi.exe - test tool for the modem (service port of qcipcmux.sys, administrators only).
 //   umiqmi status             SIM, radio, network state; identities (IMEI, IMSI, ICCID, numbers) are never printed
+//   umiqmi activate           tells the modem to use the SIM (first app of the first card), like Android does at start
+//   umiqmi data [APN|- [MUX]]         opens a data session for a moment and closes it; addresses are shown shortened
 //   umiqmi raw SVC MSG [HEX]  one request; prints result and the numbers and sizes of the fields only
 //   umiqmi show SVC MSG [HEX] the same with contents: may show identities
 using System;
@@ -274,11 +276,126 @@ class P
                                   });
     }
 
+    // UIM "change provisioning session": primary network session on, with the slot and application id from the card status
+    static void Activate()
+    {
+        using (var q = new Qmi(11))
+        {
+            var v = Qmi.Tlv(q.Ask(0x2F), 0x10);
+            if (v == null) {
+                Console.WriteLine("no card status");
+                return;
+            }
+            int o = 8, cards = v[o++];
+            for (int c = 0; c < cards; c++) {
+                int apps = v[o + 5];
+                o += 6;
+                for (int a = 0; a < apps; a++) {
+                    int type = v[o], n = v[o + 6];
+                    if (type == 1 || type == 2) {
+                        var t = new byte[10 + n];
+                        t[0] = 0x01; // session: primary GSM/LTE, activate
+                        t[1] = 2;
+                        t[4] = 1;
+                        t[5] = 0x10; // application
+                        t[6] = (byte)(2 + n);
+                        t[8] = (byte)(c + 1);
+                        t[9] = (byte)n;
+                        Array.Copy(v, o + 7, t, 10, n);
+                        Console.WriteLine("activate slot " + (c + 1) + ": " + Qmi.Result(q.Ask(0x38, t, 15000)));
+                        return;
+                    }
+                    o += 7 + n + 7;
+                }
+            }
+            Console.WriteLine("no SIM application");
+        }
+    }
+
+    static byte[] Join(params byte[][] parts)
+    {
+        var l = new List<byte>();
+        foreach (var p in parts)
+            l.AddRange(p);
+        return l.ToArray();
+    }
+
+    // one field: id, length, contents
+    static byte[] F(int id, params byte[] v)
+    {
+        return Join(new[] { (byte)id, (byte)v.Length, (byte)(v.Length >> 8) }, v);
+    }
+
+    static byte[] U32(params uint[] v)
+    {
+        var b = new byte[4 * v.Length];
+        Buffer.BlockCopy(v, 0, b, 0, b.Length);
+        return b;
+    }
+
+    static string Ip(byte[] v)
+    {
+        return v == null ? "none" : v[3] + "." + v[2] + ".x.x";
+    }
+
+    static void Data(string apn, byte mux)
+    {
+        var ep = U32(3, 4); // PCIe, interface 4: the modem's data port to the main system
+        using (var w = new Qmi(26))
+        {
+            var m = w.Ask(0x20, Join(F(0x10, 0), F(0x11, U32(2)), F(0x12, U32(5)), F(0x13, U32(5)), F(0x15, U32(32)),
+                                     F(0x16, U32(16384)), F(0x17, ep)));
+            Console.WriteLine("data format: " + Qmi.Result(m));
+            for (int i = 0x10; i < 0x20; i++) {
+                var v = Qmi.Tlv(m, i);
+                if (v != null)
+                    Console.WriteLine("  field " + i.ToString("x") + ": " + BitConverter.ToString(v));
+            }
+        }
+        using (var q = new Qmi(1))
+        {
+            Console.WriteLine("bind: " + Qmi.Result(q.Ask(0xA2, Join(F(0x10, ep), F(0x11, mux), F(0x13, U32(1))))));
+            Console.WriteLine("IPv4: " + Qmi.Result(q.Ask(0x4D, F(1, 4))));
+            var at = q.Ask(0x85);
+            for (int i = 0x10; i < 0x14; i++) {
+                var v = Qmi.Tlv(at, i);
+                if (v != null)
+                    Console.WriteLine("  attach field " + i.ToString("x") + ": " +
+                                      (v.Length > 3 ? Encoding.ASCII.GetString(v) : BitConverter.ToString(v)));
+            }
+            var t = F(0x19, 4);
+            if (apn != null)
+                t = Join(F(0x14, Encoding.ASCII.GetBytes(apn)), t);
+            var m = q.Ask(0x20, t, 40000);
+            Console.WriteLine("connect: " + Qmi.Result(m));
+            var why = Qmi.Tlv(m, 0x11);
+            if (why != null)
+                Console.WriteLine("  reason type " + BitConverter.ToUInt16(why, 0) + " code " +
+                                  BitConverter.ToUInt16(why, 2));
+            var h = Qmi.Tlv(m, 1);
+            if (h == null || Qmi.Result(m) != "OK")
+                return;
+            m = q.Ask(0x2D, F(0x10, U32(0xffffffff)));
+            Console.WriteLine("settings: " + Qmi.Result(m) + ", address " + Ip(Qmi.Tlv(m, 0x1E)) + ", gateway " +
+                              Ip(Qmi.Tlv(m, 0x20)) + ", DNS " + Ip(Qmi.Tlv(m, 0x15)) + ", MTU " +
+                              (Qmi.Tlv(m, 0x29) == null ? "?" : BitConverter.ToUInt32(Qmi.Tlv(m, 0x29), 0).ToString()));
+            Console.WriteLine("disconnect: " + Qmi.Result(q.Ask(0x21, F(1, h))));
+        }
+    }
+
     static void Main(string[] a)
     {
         try {
             if (a.Length == 0 || a[0] == "status") {
                 Status();
+                return;
+            }
+            if (a[0] == "activate") {
+                Activate();
+                return;
+            }
+            if (a[0] == "data") {
+                Data(a.Length > 1 && a[1] != "-" ? a[1] : null, a.Length > 2 ? byte.Parse(a[2]) : (byte)0x81);
                 return;
             }
             using (var q = new Qmi(uint.Parse(a[1])))

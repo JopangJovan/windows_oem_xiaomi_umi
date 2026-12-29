@@ -15,7 +15,7 @@ Signature   = "$WINDOWS NT$"
 Class       = System
 ClassGuid   = {4d36e97d-e325-11ce-bfc1-08002be10318}
 Provider    = %QUALCOMM%
-DriverVer   = 12/26/2026, 1.0.2100.4
+DriverVer   = 12/28/2026, 1.0.2100.5
 CatalogFile = qcpil_umi.cat
 PnpLockDown = 1
 
@@ -115,7 +115,7 @@ AddService = qcPILC, %SPSVCINST_ASSOCSERVICE%, PIL_Service_Inst
 [PIL_Service_Inst]
 DisplayName    = %PIL.SVCDESC%
 ServiceType    = 1               ; SERVICE_KERNEL_DRIVER
-StartType      = 4               ; test build: started by hand
+StartType      = 3               ; SERVICE_DEMAND_START
 ErrorControl   = 1               ; SERVICE_ERROR_NORMAL
 LoadOrderGroup = Base            ; First of all driver groups to load
 Tag            = 1               ; First to load within the "Base" driver group

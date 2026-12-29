@@ -7,14 +7,14 @@ These driver files are not perfect, typos may exist, feel free to file an issue 
 
 ## Hardware Support
 
-Everything in `Drivers/` is the exact set that runs on the phone (2026-12-28).
+Everything in `Drivers/` is the exact set that runs on the phone (2026-12-29).
 
 | Feature                | Notes | Status |
 |:-----------------------|:------|:------:|
 | ⌨️ Side buttons        |       | ✅ |
-| ♋ Cellular Calls       | Modem finds networks, no SIM tested yet | ❌ |
-| ♋ Cellular Data        | Modem finds networks, no network adapter yet | ❌ |
-| ♋ Cellular Texts       | Modem finds networks, no SIM tested yet | ❌ |
+| ♋ Cellular Calls       | Not supported yet | ❌ |
+| ♋ Cellular Data        |       | ✅ |
+| ♋ Cellular Texts       | Windows receives them, sending is not tested. Windows 11 has no app for them | ⚠️ |
 | ♋ Wifi                 |       | ✅ |
 | 📦 UFS                  |       | ✅ |
 | 🔵 Bluetooth            |       | ✅ |
@@ -95,14 +95,15 @@ The GPU driver (`Drivers/GPU`) is Qualcomm's Adreno 690 driver, patched for the 
 | `qcpil` | Firmware loader | Own INF for this phone, driver code unchanged |
 | `qcpep` | Power | Built from the open source QualcommPEP by NikkaGames, with changes for this phone |
 
-### Modem and GPS (`Drivers/Modem`)
+### Modem, mobile data and GPS (`Drivers/Modem`)
 
 | Folder | What it is | Changed? |
 |---|---|---|
-| `qmuxmdm`, `qmuxmdmextension`, `qcgnss` | Qualcomm's QMUX and location drivers | No |
+| `qmuxmdm`, `qmuxmdmextension`, `qcgnss`, `qcmbbnetadapter` | Qualcomm's QMUX, location and mobile network drivers | No |
 | `mhihost` | Qualcomm's PCIe modem driver | **Patched**: one number, it waits 1 s and not 120 s for a service this modem does not have (`Source/Modem/make_mhihost.py`) |
 | `qcipcmux` | `qcipcmux.sys` (messages between Qualcomm's drivers and this modem, files for its radio) and `qcmdmefs.sys` (answers the modem's file system) | **Our own drivers**, not made or supported by Qualcomm |
 | `qcipcmux` | `qcipcpipe.sys`, `qcefspipe.sys` | **Patched** copies of Qualcomm's `qcqmuxpcie.sys` with other channel numbers (`Source/Modem/make_pipe.py`) |
+| `qcmbbqmi` | `qcmbbqmi.sys`: starts the SIM and translates Windows' mobile network messages (MBIM) for this modem, which only knows QMI. Sits under `qcmbbnetadapter` | **Our own driver**, not made or supported by Qualcomm |
 
 These are test-signed files. Patched files are not official Qualcomm drivers. What was changed, instruction by instruction: [GPU](Source/QualcommGPU/patcher/PATCHES.md), and the scripts in `Source/SoC`.
 
@@ -124,6 +125,7 @@ These are test-signed files. Patched files are not official Qualcomm drivers. Wh
 - The GPU always runs at 587 MHz, and a GPU hang ends in a blue screen.
 - After a restart within about 100 seconds of the start, the GPU stays off once: its driver only counts a start as good after 60 seconds. `sc config QCDX start= demand` and a restart bring it back.
 - The modem is not switched off cleanly when Windows shuts down yet.
+- Mobile data was tested with one operator on LTE (Indonesia, IPv4). 5G is shown as LTE. A SIM with a PIN is not tested.
 - 32-bit programs still get the unpatched Adreno 690 Direct3D files.
 - AV1 video is decoded by the CPU. There is no hardware encoding.
 - No TPM: it would have to run inside the phone's TrustZone, which only accepts firmware signed by Xiaomi, and Xiaomi's firmware has none.

@@ -99,7 +99,12 @@ typedef struct {
     CTL_CODE(FILE_DEVICE_UNKNOWN, 0x804, METHOD_BUFFERED, \
              FILE_ANY_ACCESS) /* in: ULONG service, instance: offer it to the modem */
 
+#define IOCTL_USR_EVENT                                   \
+    CTL_CODE(FILE_DEVICE_UNKNOWN, 0x805, METHOD_BUFFERED, \
+             FILE_ANY_ACCESS) /* in: HANDLE of an event that is set for every message (drivers only) */
+
 typedef struct {
+    PKEVENT Event;
     BOOLEAN Used, Bound, Raw, Offer;
     ULONG Local, Inst;
     ULONG Svc, Node, Port, Count;
@@ -738,6 +743,8 @@ static void FromModem(CTX *c, UCHAR *p, ULONG n)
                 RtlCopyMemory(k->Buf + h, p, size);
                 InsertTailList(&u->Rx, &k->Link);
                 u->Count++;
+                if (u->Event)
+                    KeSetEvent(u->Event, IO_NO_INCREMENT, FALSE);
             }
             break;
         }
@@ -808,8 +815,19 @@ static void UsrDrop(USR *u)
 {
     while (u->Used && !IsListEmpty(&u->Rx))
         ExFreePoolWithTag(CONTAINING_RECORD(RemoveHeadList(&u->Rx), PKT, Link), TAG);
+    if (u->Event && u->Bound)
+        KeSetEvent(u->Event, IO_NO_INCREMENT, FALSE); /* the owner sees at its next read that the service is gone */
     u->Count = 0;
     u->Bound = u->Raw = u->Offer = FALSE;
+}
+
+static void UsrFree(USR *u)
+{
+    UsrDrop(u);
+    if (u->Event)
+        ObDereferenceObject(u->Event);
+    u->Event = NULL;
+    u->Used = FALSE;
 }
 
 static void PipeReset(CTX *c)
@@ -1145,8 +1163,7 @@ void UsrCleanup(WDFFILEOBJECT f)
             RouterSend(c, R_DEL_SERVER, PORT_CTRL, NODE_ANY, PORT_CTRL, &m, sizeof m);
         } else if (u->Bound && !u->Raw)
             SendCtrl(c, R_DEL_CLIENT, u->Node, NODE_LOCAL, u->Local);
-        UsrDrop(u);
-        u->Used = FALSE;
+        UsrFree(u);
     }
     UsrLeave(c);
 }
@@ -1182,6 +1199,11 @@ void UsrIoctl(WDFQUEUE q, WDFREQUEST r, size_t ol, size_t il, ULONG code)
                 info = min(n / sizeof(SRV), c->SrvCount) * sizeof(SRV);
                 RtlCopyMemory(b, c->Srv, info);
             }
+        } else if (code == IOCTL_USR_EVENT && WdfRequestGetRequestorMode(r) == KernelMode) {
+            s = WdfRequestRetrieveInputBuffer(r, sizeof(HANDLE), &b, NULL);
+            if (NT_SUCCESS(s) && !u->Event)
+                s = ObReferenceObjectByHandle(*(HANDLE *)b, EVENT_MODIFY_STATE, *ExEventObjectType, KernelMode,
+                                              (void **)&u->Event, NULL);
         } else if (code == IOCTL_USR_RAW) {
             s = WdfRequestRetrieveOutputBuffer(r, 4, &b, NULL);
             if (NT_SUCCESS(s) && !c->Ready)
@@ -1319,8 +1341,7 @@ static void UsrStop(CTX *c)
     UsrCtx = NULL; /* no request is inside and none gets in any more */
     WdfWaitLockAcquire(c->Lock, NULL);
     for (ULONG k = 0; k < MAX_USR; k++) {
-        UsrDrop(&c->Usr[k]);
-        c->Usr[k].Used = FALSE;
+        UsrFree(&c->Usr[k]);
     }
     WdfWaitLockRelease(c->Lock);
     if (UsrDev) {

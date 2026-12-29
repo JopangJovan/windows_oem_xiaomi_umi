@@ -2,6 +2,7 @@
 __pycache__/
 *.obj
 Source/*/out/
+Source/Modem/mbb/
 Source/Touch/*.sys
 # this phone's own data and firmware: never publish
 Firmware/slpi/
