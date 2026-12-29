@@ -12,9 +12,9 @@ Everything in `Drivers/` is the exact set that runs on the phone (2026-12-29).
 | Feature                | Notes | Status |
 |:-----------------------|:------|:------:|
 | ⌨️ Side buttons        |       | ✅ |
-| ♋ Cellular Calls       | Windows has the phone line, calls and their sound are not tested | ⚠️ |
+| ♋ Cellular Calls       |       | ✅ |
 | ♋ Cellular Data        |       | ✅ |
-| ♋ Cellular Texts       | Windows receives them, sending is not tested | ⚠️ |
+| ♋ Cellular Texts       | Receiving works. Sending: the network accepted a text to a service number and refused one to a normal number | ⚠️ |
 | ♋ Wifi                 |       | ✅ |
 | 📦 UFS                  |       | ✅ |
 | 🔵 Bluetooth            |       | ✅ |
@@ -121,12 +121,14 @@ These are test-signed files. Patched files are not official Qualcomm drivers. Wh
   1. Create an empty file `umi-modem.install` on the EFI partition (the one with `UMI_ESP_TARGET.TAG`) and restart: Windows sees the modem, but it does not run yet.
   2. Install all packages in `Drivers\Modem` with `pnputil /add-driver <inf> /install`.
   3. Delete `umi-modem.install`, create an empty file `umi-modem.on` in the same place and restart. To switch the modem off again, delete `umi-modem.on`.
+  4. For calls, let three services start with Windows (they are not set by the packages yet): `sc config RILAdaptation start= auto`, `sc config MobileNetworkingService start= auto`, `sc config PhoneSvc start= auto`.
   - Later, never install or update these packages while the modem runs, the phone can reset. Delete `umi-modem.on` and restart first.
 
 ## Known limits
 
 - The GPU always runs at 587 MHz, and a GPU hang ends in a blue screen.
 - After a restart within about 100 seconds of the start, the GPU stays off once: its driver only counts a start as good after 60 seconds. `sc config QCDX start= demand` and a restart bring it back.
+- Calls: the SIM must be in slot 1. The sound uses the speakers, and echo removal is off (not tested yet), so the other side may hear itself.
 - The modem is not switched off cleanly when Windows shuts down yet.
 - Mobile data was tested with one operator on LTE (Indonesia, IPv4). 5G is shown as LTE. A SIM with a PIN is not tested.
 - 32-bit programs still get the unpatched Adreno 690 Direct3D files.

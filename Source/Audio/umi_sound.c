@@ -150,9 +150,7 @@ static BOOLEAN apr_cmd(const char *what, u8 svc, u16 port, u32 op, const void *p
 
 static BOOLEAN asm_events(u8 svc, u16 port, u32 op, u32 tok, const u32 *pay, u32 len)
 {
-    UNREFERENCED_PARAMETER(port);
-    UNREFERENCED_PARAMETER(pay);
-    UNREFERENCED_PARAMETER(len);
+    umi_voice_event(svc, port, op, pay, len);
     if (svc != APR_SVC_ASM)
         return FALSE;
     if ((op == ASM_EVT_WR_DONE_V2 || op == APR_BASIC_RSP) && (tok & WRITE_TOKEN)) {
@@ -355,10 +353,52 @@ static BOOLEAN amp_wait(u32 ms)
     return !g_amp_thread || KeWaitForSingleObject(g_amp_thread, Executive, KernelMode, FALSE, &to) == STATUS_SUCCESS;
 }
 
+/* The amplifiers have two users: Windows' playback and a phone call. */
+static KMUTEX g_amp_lock;
+static u32 g_amp_users;
+
+static BOOLEAN amp_get(void)
+{
+    KeWaitForSingleObject(&g_amp_lock, Executive, KernelMode, FALSE, NULL);
+    BOOLEAN ok = g_amp_users || umi_speaker_start();
+    if (ok)
+        g_amp_users++;
+    KeReleaseMutex(&g_amp_lock, FALSE);
+    return ok;
+}
+
+static void amp_put(void)
+{
+    KeWaitForSingleObject(&g_amp_lock, Executive, KernelMode, FALSE, NULL);
+    if (g_amp_users && !--g_amp_users)
+        umi_speaker_stop();
+    KeReleaseMutex(&g_amp_lock, FALSE);
+}
+
+/* Only the call thread calls this. On again while on: takes over a changed volume. */
+BOOLEAN umi_sound_voice(BOOLEAN on)
+{
+    static BOOLEAN used;
+    if (on && !used) {
+        if (!g_hw_open || !amp_wait(0) || !amp_get())
+            return FALSE;
+        used = TRUE;
+        InterlockedExchange(&g_vol_dirty, 1);
+    }
+    if (on && InterlockedExchange(&g_vol_dirty, 0))
+        umi_speaker_volume((u32)InterlockedCompareExchange(&g_vol_atten, 0, 0), 1);
+    if (!on && used) {
+        used = FALSE;
+        amp_put();
+    }
+    return TRUE;
+}
+
 BOOLEAN umi_sound_open(void)
 {
     if (!g_play_lock_init) {
         KeInitializeMutex(&g_play_lock, 0);
+        KeInitializeMutex(&g_amp_lock, 0);
         g_play_lock_init = TRUE;
     }
     if (g_hw_open)
@@ -476,7 +516,7 @@ static void PlaybackThread(PVOID ctx)
             PsTerminateSystemThread(STATUS_SUCCESS);
             return;
         }
-    if (!umi_speaker_start()) {
+    if (!amp_get()) {
         umi_log("sound: umi_speaker_start failed\n");
         PsTerminateSystemThread(STATUS_UNSUCCESSFUL);
         return;
@@ -571,7 +611,7 @@ static void PlaybackThread(PVOID ctx)
     umi_log(
         "sound: played %u periods, empty %u, several back at once %u, nearly dry %u, longest wait %u us, silent at start %u\n",
         g_stat.reads, g_stat.empty, g_stat.doubles, g_stat.low, g_stat.max_gap_us, lead);
-    umi_speaker_stop();
+    amp_put();
 #ifdef UMI_PLAY_DUMP
     if (g_dump && g_dump_n) {
         u32 at = (g_dump_n % 1000u) * PERIOD_BYTES;

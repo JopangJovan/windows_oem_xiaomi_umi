@@ -79,6 +79,7 @@ typedef struct {
     u32 token;
     u32 length;
     u32 words[64];
+    u16 from_port; /* handle of the session */
 } UMI_APR_ANSWER;
 
 typedef BOOLEAN (*UMI_APR_EVENT_FN)(u8 service, u16 port, u32 opcode, u32 token, const u32 *payload, u32 length);
@@ -90,6 +91,19 @@ void umi_adsp_set_events(UMI_APR_EVENT_FN fn);
 void umi_adsp_pump(void);
 BOOLEAN umi_adsp_apr(u8 service, u16 port, u32 token, u32 opcode, const void *payload, u32 length, u32 timeout_ms,
                      UMI_APR_ANSWER *answer);
+
+BOOLEAN umi_adsp_apr_to(u8 service, u16 from, u16 port, u32 token, u32 opcode, const void *payload, u32 length,
+                        u32 timeout_ms, UMI_APR_ANSWER *answer);
+/* IPC router messages of the ADSP; the function is called at APC level with a lock held: only copy */
+typedef void (*UMI_ROUTER_FN)(const u8 *data, u32 length);
+void umi_adsp_set_router(UMI_ROUTER_FN fn);
+BOOLEAN umi_adsp_router_up(void);
+BOOLEAN umi_adsp_router_send(const void *data, u32 length);
+
+/* Phone calls (umi_voice.c) */
+void umi_voice_init(void);
+void umi_voice_exit(void);
+void umi_voice_event(u8 service, u16 port, u32 opcode, const u32 *payload, u32 length);
 
 /* CS35L41 Stereo Speakers */
 BOOLEAN umi_speaker_prepare(void);
@@ -107,6 +121,7 @@ BOOLEAN umi_sound_start_playback(u8 *cyclic_buf, u32 cyclic_size);
 void umi_sound_stop_playback(void);
 u64 umi_sound_get_position(void);
 void umi_sound_reset_position(void);
+BOOLEAN umi_sound_voice(BOOLEAN on);
 void umi_sound_set_volume(s32 db_16_16, BOOLEAN muted);
 
 /* Microphone (LPASS TX_MACRO + WCD9380 SoundWire + AFE 0xB037 + ADM TX + ASM READ_V3) */
@@ -115,6 +130,7 @@ void umi_mic_close(void);
 BOOLEAN umi_mic_start_capture(u8 *cyclic_buf, u32 cyclic_size);
 void umi_mic_stop_capture(void);
 u64 umi_mic_get_position(void);
+BOOLEAN umi_mic_voice(BOOLEAN on);
 void umi_mic_on_read_done(u32 tok, u32 op, const u32 *pay, u32 len);
 
 #ifdef __cplusplus

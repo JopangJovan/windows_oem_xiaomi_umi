@@ -53,6 +53,27 @@ typedef struct {
 
 #pragma pack(pop)
 
+/* Messages between the modem and the sound DSP (phone calls): the sound driver carries them to and from the DSP. Both
+   drivers meet at the callback object \Callback\UmiIpcRouter; argument 1 says what argument 2 is. */
+#define DSP_FROM    1 /* DSP_MSG */
+#define DSP_TO      2 /* DSP_MSG */
+#define DSP_UP      3 /* the DSP's channel is open */
+#define DSP_HOST_UP 4 /* from here: asks for DSP_UP */
+#define DSP_CALL    5 /* from here: 1 = a call needs sound, 0 = none */
+#define DSP_WHO     6 /* asks for DSP_HOST_UP */
+#define NODE_DSP    5u
+#define SVC_VOICE_CMD 4101u     /* voice commands between modem and DSP */
+#define CMD_REGISTER  0x12345678u /* first message of a client; without it the DSP drops all answers */
+#ifndef DSP_TRACE
+#define DSP_TRACE 0
+#endif
+#define MAX_DSP     48
+
+typedef struct {
+    ULONG Len;
+    const void *Data;
+} DSP_MSG;
+
 #define MAX_SRV      160
 #define MAX_CLI      96
 #define PORT_BASE    0x4000u
@@ -169,6 +190,13 @@ typedef struct {
     KEVENT EvWatchStop;
     PKTHREAD WatchThread;
     ULONG Refused;
+    /* sound DSP */
+    PCALLBACK_OBJECT DspCb;
+    PVOID DspReg;
+    BOOLEAN DspUp, Call;
+    SRV Dsp[MAX_DSP]; /* its services */
+    ULONG DspCount, ToDsp, ToModem;
+    ULONG VoiceNode, VoicePort; /* the modem's address that the DSP's voice command service knows */
 } CTX;
 
 WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(CTX, GetCtx);
@@ -854,8 +882,255 @@ static ULONG OneCard(UCHAR *p, ULONG n)
     return n;
 }
 
+/* ---- sound DSP ---- */
+/* One router packet for the DSP or the modem; the sender's address stays. Lock held. */
+static void DspFwd(CTX *c, BOOLEAN toDsp, ULONG type, ULONG node, ULONG port, ULONG confirm, ULONG dstNode,
+                   ULONG dstPort, const void *p, ULONG len)
+{
+    ULONG tot = sizeof(HDR1) + ((len + 3) & ~3u);
+    HDR1 *h;
+    if ((toDsp && !c->DspUp) || (!toDsp && !c->PipeUp) || len > PIPE_MAX || tot > PIPE_MAX)
+        return;
+    h = ExAllocatePool2(POOL_FLAG_NON_PAGED, tot, TAG);
+    if (!h)
+        return;
+    h->Ver = 1;
+    h->Type = type;
+    h->SrcNode = node;
+    h->SrcPort = port;
+    h->Confirm = confirm;
+    h->Size = len;
+    h->DstNode = dstNode;
+    h->DstPort = dstPort;
+    RtlCopyMemory(h + 1, p, len);
+    if (type == R_DATA && (toDsp ? c->ToDsp++ : c->ToModem++) < 40)
+        Log(c, "%s: %u:%x -> %u:%x, %u bytes", toDsp ? "to DSP" : "from DSP", node, port, dstNode, dstPort, len);
+#if DSP_TRACE /* voice commands between the two chips */
+    if (type == R_DATA && (toDsp ? c->ToDsp : c->ToModem) < 200 && (dstPort == 9 || port == 9 || dstPort == 0xC || port == 0xC))
+        for (ULONG o = 0; o < len && o < 96; o += 24) {
+            char x[24 * 3 + 1];
+            ULONG k;
+            for (k = 0; k < 24 && o + k < len; k++)
+                RtlStringCbPrintfA(x + 3 * k, 4, "%02x ", ((const UCHAR *)p)[o + k]);
+            Log(c, "    %02x: %s", o, x);
+        }
+#endif
+    if (type != R_DATA && type != R_NEW_SERVER)
+        Log(c, "%s: control %u from %u:%x", toDsp ? "to DSP" : "from DSP", type, node, port);
+    if (toDsp) {
+        DSP_MSG m = {tot, h};
+        ExNotifyCallback(c->DspCb, (PVOID)DSP_TO, &m); /* it only copies */
+    } else {
+        NTSTATUS s = LowWrite(c, h, tot);
+        if (!NT_SUCCESS(s))
+            Log(c, "DSP message to modem failed %08x", s);
+    }
+    ExFreePoolWithTag(h, TAG);
+}
+
+/* A control message for the other side. The modem's two processors take it only with their own address. */
+static void DspCtrl(CTX *c, BOOLEAN toDsp, ULONG type, ULONG node, ULONG port, const void *p, ULONG len)
+{
+    if (toDsp) {
+        DspFwd(c, TRUE, type, node, port, 0, NODE_DSP, PORT_CTRL, p, len);
+        return;
+    }
+    DspFwd(c, FALSE, type, node, port, 0, 2, PORT_CTRL, p, len);
+    DspFwd(c, FALSE, type, node, port, 0, 3, PORT_CTRL, p, len);
+}
+
+/* The modem registers at the DSP's voice command service once, soon after its own start. The sound driver is not there
+   yet at that time, so the registration is given to the DSP before the modem's first command. */
+static void DspRegister(CTX *c, ULONG node, ULONG port, ULONG dstPort, const UCHAR *p, ULONG n)
+{
+    ULONG i;
+    USHORT m[10];
+    for (i = 0; i < c->DspCount && (c->Dsp[i].Svc != SVC_VOICE_CMD || c->Dsp[i].Port != dstPort); i++)
+        ;
+    if (i == c->DspCount || n < sizeof m || (c->VoiceNode == node && c->VoicePort == port))
+        return;
+    c->VoiceNode = node;
+    c->VoicePort = port;
+    if (*(const ULONG UNALIGNED *)(p + 16) == CMD_REGISTER)
+        return;
+    RtlCopyMemory(m, p, sizeof m); /* sender and receiver stay */
+    m[0] = 0x0251;                 /* command, header of 20 bytes, no data */
+    m[1] = sizeof m;
+    m[6] = m[7] = 0;
+    m[8] = (USHORT)CMD_REGISTER;
+    m[9] = (USHORT)(CMD_REGISTER >> 16);
+    Log(c, "modem %u:%x registered for voice commands", node, port);
+    DspFwd(c, TRUE, R_DATA, node, port, 0, NODE_DSP, dstPort, m, sizeof m);
+}
+
+/* Announces one service to the other side, or takes it back. */
+static void DspService(CTX *c, BOOLEAN toDsp, ULONG type, const SRV *v)
+{
+    CTRL m = {type, v->Svc, v->Inst, v->Node, v->Port};
+    DspCtrl(c, toDsp, type, v->Node, PORT_CTRL, &m, sizeof m);
+}
+
+static void DspCall(CTX *c, BOOLEAN on)
+{
+    if (c->Call == on)
+        return;
+    c->Call = on;
+    Log(c, "call sound %s", on ? "on" : "off");
+    if (c->DspCb)
+        ExNotifyCallback(c->DspCb, (PVOID)DSP_CALL, (PVOID)(ULONG_PTR)on);
+}
+
+/* Voice service, "all call status" indication: does a call need sound? Not while it only rings, waits or has ended. */
+static void DspVoice(CTX *c, const UCHAR *p, ULONG n)
+{
+    ULONG o, l, k;
+    BOOLEAN on = FALSE;
+    if (n < 7 || p[0] != 4 || p[3] != 0x2E || p[4])
+        return;
+    for (o = 7; o + 3 <= n; o += 3 + l) {
+        l = p[o + 1] | p[o + 2] << 8;
+        if (l > n - o - 3)
+            return;
+        if (p[o] != 1 || !l)
+            continue;
+        for (k = 0; k < p[o + 3] && 1 + 7 * (k + 1) <= l; k++) {
+            UCHAR st = p[o + 4 + 7 * k + 1];
+            if (st == 1 || (st >= 3 && st <= 6) || st == 8) /* 10 = being set up: also before it rings */
+                on = TRUE;
+        }
+        DspCall(c, on);
+        return;
+    }
+}
+
+static void FromDsp(CTX *c, const UCHAR *p, ULONG n)
+{
+    ULONG type, node, port, confirm, size, dnode, dport, off, i;
+    if (n >= sizeof(HDR1) && *(ULONG UNALIGNED *)p == 1) {
+        HDR1 h;
+        RtlCopyMemory(&h, p, sizeof h);
+        type = h.Type;
+        node = h.SrcNode;
+        port = h.SrcPort;
+        confirm = h.Confirm;
+        size = h.Size;
+        dnode = h.DstNode;
+        dport = h.DstPort;
+        off = sizeof h;
+    } else if (n >= sizeof(HDR2) && p[0] == 3) {
+        HDR2 h;
+        RtlCopyMemory(&h, p, sizeof h);
+        type = h.Type;
+        node = h.SrcNode;
+        port = h.SrcPort == 0xFFFE ? PORT_CTRL : h.SrcPort;
+        confirm = h.Flags & 1;
+        size = h.Size;
+        dnode = h.DstNode == 0xFFFF ? NODE_ANY : h.DstNode;
+        dport = h.DstPort == 0xFFFE ? PORT_CTRL : h.DstPort;
+        off = sizeof h + h.OptLen * 4;
+    } else
+        return;
+    if (off > n || size > n - off)
+        return;
+    p += off;
+    if (type == R_DATA || type == R_RESUME_TX) {
+        if (dnode != NODE_LOCAL && dnode != NODE_ANY)
+            DspFwd(c, FALSE, type, node, port, confirm, dnode, dport, p, size);
+        return;
+    }
+    if (type == R_HELLO) {
+        Log(c, "DSP router says hello, node %u", node);
+        for (i = 0; i < c->SrvCount; i++)
+            DspService(c, TRUE, R_NEW_SERVER, &c->Srv[i]);
+        return;
+    }
+    if (size >= sizeof(CTRL) && (type == R_NEW_SERVER || type == R_DEL_SERVER)) {
+        CTRL m;
+        SRV v;
+        RtlCopyMemory(&m, p, sizeof m);
+        v.Svc = m.A;
+        v.Inst = m.B;
+        v.Node = m.C;
+        v.Port = m.D;
+        for (i = 0; i < c->DspCount; i++)
+            if (c->Dsp[i].Node == v.Node && c->Dsp[i].Port == v.Port)
+                break;
+        if (type == R_NEW_SERVER && i == c->DspCount && i < MAX_DSP) {
+            c->Dsp[c->DspCount++] = v;
+            Log(c, "DSP service %u instance %x at %u:%x", v.Svc, v.Inst, v.Node, v.Port);
+        } else if (type == R_DEL_SERVER && i < c->DspCount)
+            c->Dsp[i] = c->Dsp[--c->DspCount];
+        if (c->Hello)
+            DspService(c, FALSE, type, &v);
+        return;
+    }
+    if (type == R_BYE || type == R_DEL_CLIENT)
+        DspCtrl(c, FALSE, type, node, port, p, size);
+}
+
+/* Passive level, no lock held, except for messages that this driver sent itself (ignored here). */
+static void DspEvent(PVOID ctx, PVOID what, PVOID arg)
+{
+    CTX *c = ctx;
+    ULONG i;
+    switch ((ULONG_PTR)what) {
+    case DSP_WHO:
+        ExNotifyCallback(c->DspCb, (PVOID)DSP_HOST_UP, NULL);
+        break;
+    case DSP_UP: {
+        HDR1 h = {1, R_HELLO, NODE_LOCAL, PORT_CTRL, 0, sizeof(CTRL), NODE_DSP, PORT_CTRL};
+        CTRL m = {R_HELLO, 0, 0, 0, 0};
+        UCHAR b[sizeof h + sizeof m];
+        DSP_MSG d = {sizeof b, b};
+        RtlCopyMemory(b, &h, sizeof h);
+        RtlCopyMemory(b + sizeof h, &m, sizeof m);
+        WdfWaitLockAcquire(c->Lock, NULL);
+        Log(c, "sound DSP connected");
+        c->DspUp = TRUE;
+        c->DspCount = 0;
+        c->VoiceNode = c->VoicePort = 0;
+        ExNotifyCallback(c->DspCb, (PVOID)DSP_TO, &d);
+        for (i = 0; i < c->SrvCount; i++)
+            DspService(c, TRUE, R_NEW_SERVER, &c->Srv[i]);
+        WdfWaitLockRelease(c->Lock);
+        break;
+    }
+    case DSP_FROM:
+        WdfWaitLockAcquire(c->Lock, NULL);
+        FromDsp(c, ((DSP_MSG *)arg)->Data, ((DSP_MSG *)arg)->Len);
+        WdfWaitLockRelease(c->Lock);
+        break;
+    }
+}
+
+static void DspStart(CTX *c)
+{
+    UNICODE_STRING nm = RTL_CONSTANT_STRING(L"\\Callback\\UmiIpcRouter");
+    OBJECT_ATTRIBUTES oa;
+    InitializeObjectAttributes(&oa, &nm, OBJ_CASE_INSENSITIVE | OBJ_PERMANENT, NULL, NULL);
+    if (c->DspCb || !NT_SUCCESS(ExCreateCallback(&c->DspCb, &oa, TRUE, TRUE)))
+        return;
+    c->DspReg = ExRegisterCallback(c->DspCb, DspEvent, c);
+    ExNotifyCallback(c->DspCb, (PVOID)DSP_HOST_UP, NULL);
+}
+
+static void DspStop(CTX *c)
+{
+    if (!c->DspCb)
+        return;
+    if (c->DspReg)
+        ExUnregisterCallback(c->DspReg); /* waits for a running DspEvent */
+    WdfWaitLockAcquire(c->Lock, NULL);
+    ExNotifyCallback(c->DspCb, (PVOID)DSP_CALL, NULL);
+    ObDereferenceObject(c->DspCb);
+    c->DspReg = c->DspCb = NULL;
+    c->DspUp = FALSE;
+    WdfWaitLockRelease(c->Lock);
+}
+
 static void FromModem(CTX *c, UCHAR *p, ULONG n)
 {
+    ULONG dnode;
     ULONG type, node, port, confirm, size, dport, off, i;
     if (n >= sizeof(HDR1) && *(ULONG *)p == 1) {
         HDR1 *h = (HDR1 *)p;
@@ -865,6 +1140,7 @@ static void FromModem(CTX *c, UCHAR *p, ULONG n)
         confirm = h->Confirm;
         size = h->Size;
         dport = h->DstPort;
+        dnode = h->DstNode;
         off = sizeof *h;
     } else if (n >= sizeof(HDR2) && p[0] == 3) {
         HDR2 *h = (HDR2 *)p;
@@ -874,6 +1150,7 @@ static void FromModem(CTX *c, UCHAR *p, ULONG n)
         confirm = h->Flags & 1;
         size = h->Size;
         dport = h->DstPort;
+        dnode = h->DstNode;
         off = sizeof *h + h->OptLen * 4;
         if (port == 0xFFFE)
             port = PORT_CTRL;
@@ -888,8 +1165,19 @@ static void FromModem(CTX *c, UCHAR *p, ULONG n)
         return;
     }
     p += off;
+    if (dnode == NODE_DSP && (type == R_DATA || type == R_RESUME_TX)) {
+        if (type == R_DATA)
+            DspRegister(c, node, port, dport, p, size);
+        DspFwd(c, TRUE, type, node, port, confirm, dnode, dport, p, size);
+        return;
+    }
     if (type == R_DATA) {
         i = dport - PORT_BASE;
+        if (size > 7 && p[0] == 4 && p[3] == 0x2E) {
+            SRV *v = FindSrv(c, 9);
+            if (v && v->Node == node && v->Port == port)
+                DspVoice(c, p, size);
+        }
         if (dport == PORT_FS)
             FsRequest(c, node, port, p, size);
         else if (dport - 0x6000 < 0x1000)
@@ -956,10 +1244,14 @@ static void FromModem(CTX *c, UCHAR *p, ULONG n)
             c->LastSrv = NowMs();
             SendCtrl(c, R_HELLO, NODE_ANY, 0, 0);
         }
+        for (i = 0; i < c->DspCount; i++)
+            DspService(c, FALSE, R_NEW_SERVER, &c->Dsp[i]);
         if (!c->FsOffered)
             FsOffer(c);
         return;
     }
+    if (type == R_BYE || type == R_DEL_CLIENT)
+        DspCtrl(c, TRUE, type, node, port, p, size);
     if (size < 12)
         return;
     {
@@ -974,9 +1266,14 @@ static void FromModem(CTX *c, UCHAR *p, ULONG n)
                 SRV v = {m.A, m.B, m.C, m.D};
                 c->Srv[c->SrvCount++] = v;
                 IpcTell(c, IPC_EVT_SERVER, &v);
+                DspService(c, TRUE, R_NEW_SERVER, &v);
             }
             c->LastSrv = NowMs();
-            c->Hello = TRUE;
+            if (!c->Hello) { /* after a restart the list comes without a hello */
+                c->Hello = TRUE;
+                for (i = 0; i < c->DspCount; i++)
+                    DspService(c, FALSE, R_NEW_SERVER, &c->Dsp[i]);
+            }
             if (!c->FsOffered)
                 FsOffer(c);
             if (m.C != 2 && !c->FsMain) {
@@ -988,6 +1285,7 @@ static void FromModem(CTX *c, UCHAR *p, ULONG n)
             for (i = 0; i < c->SrvCount; i++)
                 if (c->Srv[i].Node == m.C && c->Srv[i].Port == m.D) {
                     IpcTell(c, IPC_EVT_SERVER_OUT, &c->Srv[i]);
+                    DspService(c, TRUE, R_DEL_SERVER, &c->Srv[i]);
                     c->Srv[i] = c->Srv[--c->SrvCount];
                     break;
                 }
@@ -1024,8 +1322,12 @@ static void UsrFree(USR *u)
 
 static void PipeReset(CTX *c)
 {
-    for (ULONG k = 0; k < c->SrvCount; k++)
+    DspCall(c, FALSE);
+    c->VoiceNode = c->VoicePort = 0;
+    for (ULONG k = 0; k < c->SrvCount; k++) {
         IpcTell(c, IPC_EVT_SERVER_OUT, &c->Srv[k]);
+        DspService(c, TRUE, R_DEL_SERVER, &c->Srv[k]);
+    }
     for (ULONG k = 0; k < MAX_USR; k++)
         UsrDrop(&c->Usr[k]);
     FsReset(c);
@@ -1684,6 +1986,7 @@ static void UsrStop(CTX *c)
 /* ---- device ---- */
 static void StopThread(CTX *c)
 {
+    DspStop(c);
     if (c->Lock)
         UsrStop(c);
     if (c->WatchThread) {
@@ -1716,6 +2019,7 @@ NTSTATUS OnStart(WDFDEVICE d)
     s = PsCreateSystemThread(&h, THREAD_ALL_ACCESS, &oa, NULL, NULL, Worker, c);
     if (!NT_SUCCESS(s))
         return s;
+    DspStart(c);
     ObReferenceObjectByHandle(h, THREAD_ALL_ACCESS, NULL, KernelMode, (void **)&c->Thread, NULL);
     ZwClose(h);
     if (NT_SUCCESS(PsCreateSystemThread(&h, THREAD_ALL_ACCESS, &oa, NULL, NULL, Watcher, c))) {

@@ -89,8 +89,8 @@ clean() {
 
 build_audio() {
     clean Audio
-    EXTRA=${ULTRA_TEST:+-DUMI_ULTRA_TEST} driver Audio umi-audio DriverEntry \
-        "umi_adsp.c umi_cs35l41.c umi_mic.c umi_sound.c umi_wavert.cpp" "portcls stdunk ksguid" # umi_mic.c includes umi_ultra.c
+    EXTRA="${ULTRA_TEST:+-DUMI_ULTRA_TEST} ${VOICE_TEST:+-DUMI_VOICE_TEST}" driver Audio umi-audio DriverEntry \
+        "umi_adsp.c umi_cs35l41.c umi_mic.c umi_sound.c umi_voice.c umi_wavert.cpp" "portcls stdunk ksguid" # umi_mic.c includes umi_ultra.c
     package Audio umi-audio 'ACPI\UMI0005' audio umi-audio
 }
 
@@ -122,7 +122,7 @@ build_haptics() {
 build_modem() {
     local pair
     clean Modem
-    driver Modem qcipcmux FxDriverEntry qcipcmux.c wdmsec
+    EXTRA=${VOICE_TEST:+-DDSP_TRACE=1} driver Modem qcipcmux FxDriverEntry qcipcmux.c wdmsec
     driver Modem qcmdmefs FxDriverEntry qcmdmefs.c wdmsec
     # Qualcomm's pipe driver on two more channel pairs: 20 = IPC router, 10 = file system
     for pair in 20:qcipcpipe 10:qcefspipe; do

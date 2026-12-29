@@ -3,6 +3,7 @@
  * Ported from hardware-verified HackiOS UMI implementation.
  */
 #include "umi_hw.h"
+#include <string.h>
 void umi_ultra_rx(const u32 *w, u32 len);
 
 #define UMI_ADSP_MEMORY 0x8BB00000ULL
@@ -208,6 +209,7 @@ enum {
     GLINK_SIGNALS = 15,
 };
 
+#define APR_ACCEPTED        0x000100BEu
 #define APR_DOMAIN_ADSP     4u
 #define APR_DOMAIN_APPS     5u
 #define APR_MSG_TYPE_SEQ    2u
@@ -241,8 +243,12 @@ static struct {
     u32 desc, ours, ours_sz, theirs, theirs_sz;
     BOOLEAN up, broken, agreed;
     u32 features;
-    GLINK_CHAN apr_ch;
+    GLINK_CHAN ch[2];
 } g_glink;
+
+enum { CH_APR, CH_ROUTER }; /* commands; messages of the IPC router (also carries the modem's voice commands) */
+
+static UMI_ROUTER_FN g_router_rx;
 
 static UMI_APR_EVENT_FN g_apr_events;
 static volatile LONG g_apr_answer_ready;
@@ -481,13 +487,12 @@ static int rpmh_rail_pos(const char *name, u32 level, u32 *addr)
         for (u32 i = 0; i < sl->count; i++) {
             if (RtlCompareMemory(en[i].id, id, 8) != 8)
                 continue;
+            *addr = en[i].address;
             const u8 *d = db->data + sl->data_offset + en[i].offset;
             for (u32 l = 0; l < en[i].length / 2u && l < 16; l++) {
                 u32 v = (u32)d[2 * l] | ((u32)d[2 * l + 1] << 8);
-                if (v >= level) {
-                    *addr = en[i].address;
+                if (v >= level)
                     return (int)l;
-                }
             }
             return -1;
         }
@@ -694,14 +699,26 @@ static void apr_deliver(const u8 *data, u32 len)
     }
     if (hdr.token != g_apr_waited_token || g_apr_waited_token == 0) {
         UMI_APR_EVENT_FN fn = g_apr_events;
-        if (fn && fn(hdr.from_service, hdr.from_port, hdr.opcode, hdr.token, words, plen))
-            return;
+        if (fn)
+            fn(hdr.from_service, hdr.from_port, hdr.opcode, hdr.token, words, plen);
+        return; /* nobody waits for it: it must not replace an answer that was not fetched yet */
     }
+    if (hdr.opcode == APR_ACCEPTED) /* the result follows later */
+        return;
+    g_apr_answer.from_port = hdr.from_port;
     RtlCopyMemory(g_apr_answer.words, words, sizeof(g_apr_answer.words));
     g_apr_answer.length = plen;
     g_apr_answer.opcode = hdr.opcode;
     g_apr_answer.token = hdr.token;
     InterlockedExchange(&g_apr_answer_ready, 1);
+}
+
+static GLINK_CHAN *glink_chan(u32 theirs)
+{
+    for (u32 k = 0; k < 2; k++)
+        if (theirs && g_glink.ch[k].theirs == theirs)
+            return &g_glink.ch[k];
+    return NULL;
 }
 
 static void glink_pump_locked(void)
@@ -735,6 +752,7 @@ static void glink_pump_locked(void)
         if (w < len)
             return;
 
+        GLINK_CHAN *ch = glink_chan(m.param1);
         switch (m.cmd) {
         case GLINK_VERSION:
             if (m.param1 == 1)
@@ -755,33 +773,37 @@ static void glink_pump_locked(void)
             RtlZeroMemory(name, sizeof(name));
             glink_peek(name, sizeof(m), m.param2 < 32 ? m.param2 : 32);
             glink_adv(len);
-            if (RtlCompareMemory(name, "apr_audio_svc", 14) == 14) {
-                g_glink.apr_ch.theirs = m.param1;
-                glink_say(GLINK_OPEN_ACK, (u16)g_glink.apr_ch.theirs, 0, NULL, 0);
-                if (!g_glink.apr_ch.asked) {
-                    u32 nsz = 14;
+            for (u32 k = 0; k < 2; k++) {
+                GLINK_CHAN *ch = &g_glink.ch[k];
+                if (!ch->name || strcmp(name, ch->name))
+                    continue;
+                ch->theirs = m.param1;
+                glink_say(GLINK_OPEN_ACK, (u16)ch->theirs, 0, NULL, 0);
+                if (!ch->asked) {
+                    u32 nsz = (u32)strlen(ch->name) + 1u;
                     RtlZeroMemory(name, sizeof(name));
-                    RtlCopyMemory(name, "apr_audio_svc", nsz);
-                    glink_say(GLINK_OPEN, (u16)g_glink.apr_ch.ours, nsz, name, (nsz + 7u) & ~7u);
-                    g_glink.apr_ch.asked = TRUE;
+                    RtlCopyMemory(name, ch->name, nsz);
+                    glink_say(GLINK_OPEN, (u16)ch->ours, nsz, name, (nsz + 7u) & ~7u);
+                    ch->asked = TRUE;
                 }
             }
             break;
         case GLINK_OPEN_ACK:
             glink_adv(len);
-            if (m.param1 == g_glink.apr_ch.ours)
-                g_glink.apr_ch.acked = TRUE;
+            for (u32 k = 0; k < 2; k++)
+                if (m.param1 == g_glink.ch[k].ours)
+                    g_glink.ch[k].acked = TRUE;
             break;
         case GLINK_INTENT:
-            if (m.param1 == g_glink.apr_ch.theirs) {
+            if (ch) {
                 for (u32 i = 0; i < m.param2; i++) {
                     glink_peek(words, 8 + 8 * i, 8);
                     for (u32 n = 0; n < 64; n++) {
-                        if (!g_glink.apr_ch.their_intents[n].there || g_glink.apr_ch.their_intents[n].id == words[1]) {
-                            g_glink.apr_ch.their_intents[n].there = TRUE;
-                            g_glink.apr_ch.their_intents[n].in_use = FALSE;
-                            g_glink.apr_ch.their_intents[n].size = words[0];
-                            g_glink.apr_ch.their_intents[n].id = words[1];
+                        if (!ch->their_intents[n].there || ch->their_intents[n].id == words[1]) {
+                            ch->their_intents[n].there = TRUE;
+                            ch->their_intents[n].in_use = FALSE;
+                            ch->their_intents[n].size = words[0];
+                            ch->their_intents[n].id = words[1];
                             break;
                         }
                     }
@@ -791,11 +813,11 @@ static void glink_pump_locked(void)
             break;
         case GLINK_DONE:
         case GLINK_DONE_REUSE:
-            if (m.param1 == g_glink.apr_ch.theirs) {
+            if (ch) {
                 for (u32 n = 0; n < 64; n++) {
-                    if (g_glink.apr_ch.their_intents[n].there && g_glink.apr_ch.their_intents[n].id == m.param2) {
-                        g_glink.apr_ch.their_intents[n].in_use = FALSE;
-                        g_glink.apr_ch.their_intents[n].there = (m.cmd == GLINK_DONE_REUSE);
+                    if (ch->their_intents[n].there && ch->their_intents[n].id == m.param2) {
+                        ch->their_intents[n].in_use = FALSE;
+                        ch->their_intents[n].there = (m.cmd == GLINK_DONE_REUSE);
                     }
                 }
             }
@@ -803,31 +825,34 @@ static void glink_pump_locked(void)
             break;
         case GLINK_INTENT_REQ:
             glink_adv(len);
-            if (m.param1 == g_glink.apr_ch.theirs) {
-                BOOLEAN gr = glink_offer(&g_glink.apr_ch, m.param2);
-                glink_say(GLINK_INTENT_REQ_ACK, (u16)g_glink.apr_ch.ours, gr ? 1 : 0, NULL, 0);
+            if (ch) {
+                BOOLEAN gr = glink_offer(ch, m.param2);
+                glink_say(GLINK_INTENT_REQ_ACK, (u16)ch->ours, gr ? 1 : 0, NULL, 0);
             }
             break;
         case GLINK_INTENT_REQ_ACK:
             glink_adv(len);
-            if (m.param1 == g_glink.apr_ch.theirs || m.param1 == g_glink.apr_ch.ours) {
-                g_glink.apr_ch.req_ans = TRUE;
-                g_glink.apr_ch.req_ok = (m.param2 != 0);
+            if (ch) {
+                ch->req_ans = TRUE;
+                ch->req_ok = (m.param2 != 0);
             }
             break;
         case GLINK_DATA:
         case GLINK_DATA_MORE: {
             u32 idx = m.param2 - 1;
-            if (m.param1 == g_glink.apr_ch.theirs && idx < g_glink.apr_ch.our_intent_count &&
-                words[0] <= g_glink.apr_ch.our_intents[idx].size - g_glink.apr_ch.our_intents[idx].fill) {
-                glink_peek(g_glink.apr_ch.our_intents[idx].data + g_glink.apr_ch.our_intents[idx].fill, 16, words[0]);
-                g_glink.apr_ch.our_intents[idx].fill += words[0];
+            if (ch && idx < ch->our_intent_count &&
+                words[0] <= ch->our_intents[idx].size - ch->our_intents[idx].fill) {
+                glink_peek(ch->our_intents[idx].data + ch->our_intents[idx].fill, 16, words[0]);
+                ch->our_intents[idx].fill += words[0];
                 glink_adv(len);
                 if (words[1] == 0) {
-                    u32 total = g_glink.apr_ch.our_intents[idx].fill;
-                    g_glink.apr_ch.our_intents[idx].fill = 0;
-                    apr_deliver(g_glink.apr_ch.our_intents[idx].data, total);
-                    glink_say(GLINK_DONE_REUSE, (u16)g_glink.apr_ch.ours, m.param2, NULL, 0);
+                    u32 total = ch->our_intents[idx].fill;
+                    ch->our_intents[idx].fill = 0;
+                    if (ch == &g_glink.ch[CH_APR])
+                        apr_deliver(ch->our_intents[idx].data, total);
+                    else if (g_router_rx)
+                        g_router_rx(ch->our_intents[idx].data, total);
+                    glink_say(GLINK_DONE_REUSE, (u16)ch->ours, m.param2, NULL, 0);
                 }
             } else {
                 glink_adv(len);
@@ -841,20 +866,22 @@ static void glink_pump_locked(void)
         case GLINK_CLOSE:
             glink_adv(len);
             glink_say(GLINK_CLOSE_ACK, m.param1, 0, NULL, 0);
-            if (m.param1 == g_glink.apr_ch.theirs) {
-                g_glink.apr_ch.open = FALSE;
-                g_glink.apr_ch.theirs = 0;
+            if (ch) {
+                ch->open = FALSE;
+                ch->theirs = 0;
             }
             break;
         default: glink_adv(len); break;
         }
-        if (g_glink.apr_ch.theirs && g_glink.apr_ch.acked && !g_glink.apr_ch.open) {
-            g_glink.apr_ch.open = TRUE;
-            for (u32 k = 0; k < 8; k++)
-                glink_offer(&g_glink.apr_ch, 0x200);
-            for (u32 k = 0; k < 4; k++)
-                glink_offer(&g_glink.apr_ch, 0x1000);
-            umi_log("adsp: glink apr_audio_svc OPEN\n");
+        for (u32 k = 0; k < 2; k++) {
+            ch = &g_glink.ch[k];
+            if (!ch->theirs || !ch->acked || ch->open)
+                continue;
+            ch->open = TRUE;
+            for (u32 n = 0; n < 8; n++)
+                glink_offer(ch, k == CH_APR ? 0x200 : 0x800);
+            for (u32 n = 0; n < 4; n++)
+                glink_offer(ch, k == CH_APR ? 0x1000 : 0x2000);
         }
     }
 }
@@ -866,46 +893,51 @@ void umi_adsp_pump(void)
     ExReleaseFastMutex(&g_glink_lock);
 }
 
+BOOLEAN umi_adsp_apr(u8 svc, u16 port, u32 token, u32 opcode, const void *payload, u32 len, u32 ms, UMI_APR_ANSWER *ans)
+{
+    return umi_adsp_apr_to(svc, port, port, token, opcode, payload, len, ms, ans);
+}
+
 void umi_adsp_set_events(UMI_APR_EVENT_FN fn)
 {
     g_apr_events = fn;
 }
 
-static BOOLEAN glink_send_apr(const void *data, u32 len)
+static BOOLEAN glink_send(GLINK_CHAN *ch, const void *data, u32 len, u32 ms)
 {
     struct {
         struct glink_msg m;
         u32 sz, left;
-    } hdr = {{GLINK_DATA, (u16)g_glink.apr_ch.ours, 0}, len, 0};
+    } hdr = {{GLINK_DATA, (u16)ch->ours, 0}, len, 0};
 
     BOOLEAN asked = FALSE;
     ExAcquireFastMutex(&g_glink_lock);
-    for (u32 w = 0; w < 5000; w++) {
+    for (u32 w = 0; w < ms; w++) {
         glink_pump_locked();
-        if (!g_glink.up || !g_glink.apr_ch.open || g_glink.broken) {
+        if (!g_glink.up || !ch->open || g_glink.broken) {
             ExReleaseFastMutex(&g_glink_lock);
             return FALSE;
         }
         int found = -1;
         BOOLEAN fits = FALSE;
         for (u32 n = 0; n < 64; n++) {
-            if (!g_glink.apr_ch.their_intents[n].there || g_glink.apr_ch.their_intents[n].size < len)
+            if (!ch->their_intents[n].there || ch->their_intents[n].size < len)
                 continue;
             fits = TRUE;
-            if (!g_glink.apr_ch.their_intents[n].in_use &&
-                (found < 0 || g_glink.apr_ch.their_intents[n].size < g_glink.apr_ch.their_intents[found].size))
+            if (!ch->their_intents[n].in_use &&
+                (found < 0 || ch->their_intents[n].size < ch->their_intents[found].size))
                 found = (int)n;
         }
         if (found >= 0 && glink_room() >= ((len + (u32)sizeof(hdr) + 7u) & ~7u)) {
-            g_glink.apr_ch.their_intents[found].in_use = TRUE;
-            hdr.m.param2 = g_glink.apr_ch.their_intents[found].id;
+            ch->their_intents[found].in_use = TRUE;
+            hdr.m.param2 = ch->their_intents[found].id;
             glink_put(&hdr, sizeof(hdr), data, len);
             ExReleaseFastMutex(&g_glink_lock);
             return TRUE;
         }
-        if (!fits && !asked) {
-            g_glink.apr_ch.req_ans = FALSE;
-            glink_say(GLINK_INTENT_REQ, (u16)g_glink.apr_ch.ours, len, NULL, 0);
+        if (!asked && (!fits || (found < 0 && w > 50))) {
+            ch->req_ans = FALSE;
+            glink_say(GLINK_INTENT_REQ, (u16)ch->ours, len, NULL, 0);
             asked = TRUE;
         }
         ExReleaseFastMutex(&g_glink_lock);
@@ -916,10 +948,25 @@ static BOOLEAN glink_send_apr(const void *data, u32 len)
     return FALSE;
 }
 
-BOOLEAN umi_adsp_apr(u8 svc, u16 port, u32 token, u32 opcode, const void *payload, u32 len, u32 ms, UMI_APR_ANSWER *ans)
+void umi_adsp_set_router(UMI_ROUTER_FN fn)
+{
+    g_router_rx = fn;
+}
+
+BOOLEAN umi_adsp_router_up(void)
+{
+    return g_glink.up && !g_glink.broken && g_glink.ch[CH_ROUTER].open;
+}
+
+BOOLEAN umi_adsp_router_send(const void *data, u32 len)
+{
+    return umi_adsp_router_up() && glink_send(&g_glink.ch[CH_ROUTER], data, len, 500);
+}
+
+BOOLEAN umi_adsp_apr_to(u8 svc, u16 from, u16 port, u32 token, u32 opcode, const void *payload, u32 len, u32 ms,                      UMI_APR_ANSWER *ans)
 {
     u8 pkt[sizeof(struct apr_header) + 256];
-    if (len > 256 || !g_glink.apr_ch.open)
+    if (len > 256 || !g_glink.ch[CH_APR].open)
         return FALSE;
     RtlZeroMemory(pkt, sizeof(pkt));
     struct apr_header *h = (struct apr_header *)pkt;
@@ -927,7 +974,7 @@ BOOLEAN umi_adsp_apr(u8 svc, u16 port, u32 token, u32 opcode, const void *payloa
     h->size = (u16)(sizeof(*h) + len);
     h->from_service = svc;
     h->from_domain = APR_DOMAIN_APPS;
-    h->from_port = port;
+    h->from_port = from;
     h->to_service = svc;
     h->to_domain = APR_DOMAIN_ADSP;
     h->to_port = port;
@@ -936,7 +983,7 @@ BOOLEAN umi_adsp_apr(u8 svc, u16 port, u32 token, u32 opcode, const void *payloa
         RtlCopyMemory(pkt + sizeof(*h), payload, len);
     if (ms == 0) {
         h->token = token;
-        return glink_send_apr(pkt, (u32)sizeof(*h) + len);
+        return glink_send(&g_glink.ch[CH_APR], pkt, (u32)sizeof(*h) + len, 5000);
     }
     ExAcquireFastMutex(&g_apr_lock);
     if (token == 0) {
@@ -948,7 +995,7 @@ BOOLEAN umi_adsp_apr(u8 svc, u16 port, u32 token, u32 opcode, const void *payloa
     InterlockedExchange(&g_apr_answer_ready, 0);
     g_apr_waited_token = token;
     BOOLEAN ok = FALSE;
-    if (glink_send_apr(pkt, (u32)sizeof(*h) + len)) {
+    if (glink_send(&g_glink.ch[CH_APR], pkt, (u32)sizeof(*h) + len, 5000)) {
         for (u32 w = 0; w < ms; w++) {
             umi_adsp_pump();
             if (InterlockedCompareExchange(&g_apr_answer_ready, 0, 1) == 1 && g_apr_answer.token == token) {
@@ -1189,8 +1236,10 @@ BOOLEAN umi_adsp_start(void)
 
     /* 7. Open GLINK + apr_audio_svc */
     RtlZeroMemory(&g_glink, sizeof(g_glink));
-    g_glink.apr_ch.name = "apr_audio_svc";
-    g_glink.apr_ch.ours = 2;
+    g_glink.ch[CH_APR].name = "apr_audio_svc";
+    g_glink.ch[CH_APR].ours = 2;
+    g_glink.ch[CH_ROUTER].name = "IPCRTR";
+    g_glink.ch[CH_ROUTER].ours = 3;
     g_glink.features = 1u; /* GLINK_INTENT_REUSE */
     for (u32 ms = 0; ms < 5000; ms++) {
         u32 dsz = 0;
@@ -1211,10 +1260,11 @@ BOOLEAN umi_adsp_start(void)
     ExReleaseFastMutex(&g_glink_lock);
     for (u32 ms = 0; ms < 5000; ms++) {
         umi_adsp_pump();
-        if (g_glink.apr_ch.open) {
+        if (g_glink.ch[CH_APR].open) {
             /* Give DSP a moment to send its initial intents */
             umi_sleep_ms(50);
             umi_adsp_pump();
+            umi_log("adsp: glink commands open, router %s\n", g_glink.ch[CH_ROUTER].open ? "open" : "not yet open");
             return TRUE;
         }
         umi_sleep_ms(1);
@@ -1226,10 +1276,11 @@ BOOLEAN umi_adsp_start(void)
 void umi_adsp_stop(void)
 {
     g_glink.up = FALSE;
-    for (u32 i = 0; i < 24; i++) {
-        if (g_glink.apr_ch.our_intents[i].data) {
-            ExFreePoolWithTag(g_glink.apr_ch.our_intents[i].data, UMI_TAG);
-            g_glink.apr_ch.our_intents[i].data = NULL;
+    for (u32 i = 0; i < 48; i++) {
+        GLINK_OUR_INTENT *n = &g_glink.ch[i / 24].our_intents[i % 24];
+        if (n->data) {
+            ExFreePoolWithTag(n->data, UMI_TAG);
+            n->data = NULL;
         }
     }
     if (g_dsp_started) {

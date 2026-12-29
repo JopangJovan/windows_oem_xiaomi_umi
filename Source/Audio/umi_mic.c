@@ -533,7 +533,11 @@ void umi_mic_on_read_done(u32 tok, u32 op, const u32 *pay, u32 len)
     }
 }
 
-static BOOLEAN mic_stream_open_hw(void)
+static KMUTEX g_hw_lock;
+static u32 g_afe_users; /* Windows' recording and a phone call share the port */
+
+/* Configure & start AFE TX_CODEC_DMA_TX_3 (0xB037) */
+static BOOLEAN mic_afe_start(void)
 {
 #pragma pack(push, 1)
 
@@ -546,6 +550,61 @@ static BOOLEAN mic_stream_open_hw(void)
         u32 ver, rate;
         u16 bits, fmt, ch, mask;
     } dma = {1, MIC_RATE, 16, 0, 1, 1};
+
+#pragma pack(pop)
+    u8 pkt[64];
+    RtlZeroMemory(pkt, sizeof(pkt));
+    *(u16 *)pkt = AFE_PORT_TX_CDC_DMA_3;
+    *(u16 *)(pkt + 2) = (u16)(sizeof(hdr) + sizeof(dma));
+    hdr.mod = AFE_MOD_AUDIO_DEV_IF;
+    hdr.param = AFE_PARAM_CDC_DMA_CFG;
+    hdr.sz = sizeof(dma);
+    hdr.rsv = 0;
+    RtlCopyMemory(pkt + 16, &hdr, sizeof(hdr));
+    RtlCopyMemory(pkt + 16 + sizeof(hdr), &dma, sizeof(dma));
+    if (!mic_apr_cmd("AFE TX_CDC_DMA cfg", APR_SVC_AFE, 0, AFE_CMD_SET_PARAM2, pkt, 16 + sizeof(hdr) + sizeof(dma), 0,
+                     NULL))
+        return FALSE;
+
+    u16 st[2] = {AFE_PORT_TX_CDC_DMA_3, 0};
+    if (!mic_apr_cmd("AFE TX_CDC_DMA START", APR_SVC_AFE, 0, AFE_CMD_START, st, sizeof(st), 0, NULL))
+        return FALSE;
+    return TRUE;
+}
+
+static void mic_afe_stop(void)
+{
+    u16 st[2] = {AFE_PORT_TX_CDC_DMA_3, 0};
+    mic_apr_cmd("AFE TX STOP", APR_SVC_AFE, 0, AFE_CMD_STOP, st, sizeof(st), 0, NULL);
+}
+
+static BOOLEAN mic_afe_get(void)
+{
+    KeWaitForSingleObject(&g_hw_lock, Executive, KernelMode, FALSE, NULL);
+    BOOLEAN ok = g_afe_users || mic_afe_start();
+    if (ok)
+        g_afe_users++;
+    KeReleaseMutex(&g_hw_lock, FALSE);
+    return ok;
+}
+
+static void mic_afe_put(void)
+{
+    KeWaitForSingleObject(&g_hw_lock, Executive, KernelMode, FALSE, NULL);
+    if (g_afe_users && !--g_afe_users) {
+        mic_afe_stop();
+    }
+    KeReleaseMutex(&g_hw_lock, FALSE);
+}
+
+static BOOLEAN mic_stream_open_hw(void)
+{
+#pragma pack(push, 1)
+
+    struct {
+        u32 mod, param;
+        u16 sz, rsv;
+    } hdr;
 
     struct {
         u16 pool, regions;
@@ -585,22 +644,7 @@ static BOOLEAN mic_stream_open_hw(void)
     u32 run[3] = {0, 0, 0};
     UMI_APR_ANSWER ans;
 
-    /* 1. Configure & start AFE TX_CODEC_DMA_TX_3 (0xB037) */
-    RtlZeroMemory(pkt, sizeof(pkt));
-    *(u16 *)pkt = AFE_PORT_TX_CDC_DMA_3;
-    *(u16 *)(pkt + 2) = (u16)(sizeof(hdr) + sizeof(dma));
-    hdr.mod = AFE_MOD_AUDIO_DEV_IF;
-    hdr.param = AFE_PARAM_CDC_DMA_CFG;
-    hdr.sz = sizeof(dma);
-    hdr.rsv = 0;
-    RtlCopyMemory(pkt + 16, &hdr, sizeof(hdr));
-    RtlCopyMemory(pkt + 16 + sizeof(hdr), &dma, sizeof(dma));
-    if (!mic_apr_cmd("AFE TX_CDC_DMA cfg", APR_SVC_AFE, 0, AFE_CMD_SET_PARAM2, pkt, 16 + sizeof(hdr) + sizeof(dma), 0,
-                     NULL))
-        return FALSE;
-
-    u16 st[2] = {AFE_PORT_TX_CDC_DMA_3, 0};
-    if (!mic_apr_cmd("AFE TX_CDC_DMA START", APR_SVC_AFE, 0, AFE_CMD_START, st, sizeof(st), 0, NULL))
+    if (!mic_afe_get())
         return FALSE;
     g_mic_afe_on = TRUE;
 
@@ -664,8 +708,7 @@ static void mic_stream_close_hw(void)
         g_mic_dma_va = NULL;
     }
     if (g_mic_afe_on) {
-        u16 st[2] = {AFE_PORT_TX_CDC_DMA_3, 0};
-        mic_apr_cmd("AFE TX STOP", APR_SVC_AFE, 0, AFE_CMD_STOP, st, sizeof(st), 0, NULL);
+        mic_afe_put();
         g_mic_afe_on = FALSE;
     }
 }
@@ -677,13 +720,27 @@ static void submit_read_period(u32 p)
     umi_adsp_apr(APR_SVC_ASM, MIC_STREAM_PORT, READ_TOKEN | p, ASM_CMD_READ_V2, rd, sizeof(rd), 0, NULL);
 }
 
-static KMUTEX g_hw_lock;
-
 void umi_mic_hw(void)
 {
     KeWaitForSingleObject(&g_hw_lock, Executive, KernelMode, FALSE, NULL);
     mic_init_hw();
     KeReleaseMutex(&g_hw_lock, FALSE);
+}
+
+/* Only the call thread calls this. */
+BOOLEAN umi_mic_voice(BOOLEAN on)
+{
+    static BOOLEAN used;
+    if (on == used)
+        return TRUE;
+    if (on) {
+        umi_mic_hw();
+        used = mic_afe_get();
+        return used;
+    }
+    used = FALSE;
+    mic_afe_put();
+    return TRUE;
 }
 
 static void CaptureThread(PVOID ctx)

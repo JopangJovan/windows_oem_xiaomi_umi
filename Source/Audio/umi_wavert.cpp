@@ -765,6 +765,7 @@ static NTSTATUS StartDevice(_In_ PDEVICE_OBJECT DeviceObject, _In_ PIRP Irp, _In
     }
     pWavePort->Release();
     pTopoPort->Release();
+    umi_voice_init();
     umi_log("wavert: StartDevice complete st=0x%x\n", (u32)st);
     return STATUS_SUCCESS;
 
@@ -794,6 +795,7 @@ static NTSTATUS UmiPnpDispatch(_In_ PDEVICE_OBJECT DeviceObject, _In_ PIRP Irp)
     PIO_STACK_LOCATION sl = IoGetCurrentIrpStackLocation(Irp);
     if (sl->MinorFunction == IRP_MN_REMOVE_DEVICE || sl->MinorFunction == IRP_MN_STOP_DEVICE ||
         sl->MinorFunction == IRP_MN_SURPRISE_REMOVAL) {
+        umi_voice_exit();
         umi_ultra_exit();
         umi_mic_close();
         umi_sound_close();
