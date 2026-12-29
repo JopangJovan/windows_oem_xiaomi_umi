@@ -13,121 +13,121 @@
 #include <bthxddi.h>
 #include <stdarg.h>
 
-typedef unsigned char      u8;
-typedef unsigned short     u16;
-typedef unsigned int       u32;
+typedef unsigned char u8;
+typedef unsigned short u16;
+typedef unsigned int u32;
 typedef unsigned long long u64;
 
 #define UMI_BT_TAG 'TBmU'
 #define BIT(n)     (1u << (n))
 
 /* ---- SM8250 Hardware Bases ---- */
-#define GCC_PHYS_BASE        0x00100000ULL
-#define GCC_SIZE             0x000A0000UL
+#define GCC_PHYS_BASE 0x00100000ULL
+#define GCC_SIZE      0x000A0000UL
 
 #define TLMM_NORTH_PHYS_BASE 0x0F900000ULL
 #define TLMM_NORTH_SIZE      0x00020000UL
 
-#define UART6_PHYS_BASE      0x00998000ULL
-#define UART6_SIZE           0x00004000UL
+#define UART6_PHYS_BASE 0x00998000ULL
+#define UART6_SIZE      0x00004000UL
 
 /* GCC QUP0 wrap0 + SE6 clock registers (from Linux gcc-sm8250.c) */
-#define GCC_APCS_CLK_BRANCH_ENA_VOTE_1  0x52008u
-#define GCC_QUPV3_WRAP0_M_AHB_BIT       BIT(6)
-#define GCC_QUPV3_WRAP0_S_AHB_BIT       BIT(7)
-#define GCC_QUPV3_WRAP0_CORE_BIT        BIT(8)
-#define GCC_QUPV3_WRAP0_CORE_2X_BIT     BIT(9)
-#define GCC_QUPV3_WRAP0_S6_BIT          BIT(16)
+#define GCC_APCS_CLK_BRANCH_ENA_VOTE_1 0x52008u
+#define GCC_QUPV3_WRAP0_M_AHB_BIT      BIT(6)
+#define GCC_QUPV3_WRAP0_S_AHB_BIT      BIT(7)
+#define GCC_QUPV3_WRAP0_CORE_BIT       BIT(8)
+#define GCC_QUPV3_WRAP0_CORE_2X_BIT    BIT(9)
+#define GCC_QUPV3_WRAP0_S6_BIT         BIT(16)
 
-#define GCC_QUPV3_WRAP0_M_AHB_CBCR      0x17004u
-#define GCC_QUPV3_WRAP0_S_AHB_CBCR      0x17008u
-#define GCC_QUPV3_WRAP0_CORE_CBCR       0x23000u
-#define GCC_QUPV3_WRAP0_CORE_2X_CBCR    0x23008u
-#define GCC_QUPV3_WRAP0_S6_CBCR         0x1772Cu
-#define GCC_QUPV3_WRAP0_S6_CMD_RCGR     0x17730u
+#define GCC_QUPV3_WRAP0_M_AHB_CBCR   0x17004u
+#define GCC_QUPV3_WRAP0_S_AHB_CBCR   0x17008u
+#define GCC_QUPV3_WRAP0_CORE_CBCR    0x23000u
+#define GCC_QUPV3_WRAP0_CORE_2X_CBCR 0x23008u
+#define GCC_QUPV3_WRAP0_S6_CBCR      0x1772Cu
+#define GCC_QUPV3_WRAP0_S6_CMD_RCGR  0x17730u
 
 /* GENI UART registers (from Linux geni-se.h & qcom_geni_serial.c) */
-#define GENI_FORCE_DEFAULT_REG          0x020u
-#define GENI_OUTPUT_CTRL                0x024u
-#define SE_GENI_CGC_CTRL                0x028u
-#define SE_GENI_STATUS                  0x040u
-#define GENI_SER_M_CLK_CFG              0x048u
-#define GENI_SER_S_CLK_CFG              0x04Cu
-#define GENI_FW_REVISION_RO             0x068u
-#define SE_GENI_CLK_SEL                 0x07Cu
-#define SE_UART_LOOPBACK_CFG            0x22Cu
-#define SE_GENI_DMA_MODE_EN             0x258u
-#define SE_UART_TX_TRANS_CFG            0x25Cu
-#define SE_GENI_TX_PACKING_CFG0         0x260u
-#define SE_GENI_TX_PACKING_CFG1         0x264u
-#define SE_UART_TX_WORD_LEN             0x268u
-#define SE_UART_TX_STOP_BIT_LEN         0x26Cu
-#define SE_UART_TX_TRANS_LEN            0x270u
-#define SE_UART_RX_TRANS_CFG            0x280u
-#define SE_GENI_RX_PACKING_CFG0         0x284u
-#define SE_GENI_RX_PACKING_CFG1         0x288u
-#define SE_UART_RX_WORD_LEN             0x28Cu
-#define SE_UART_RX_STALE_CNT            0x294u
-#define SE_UART_TX_PARITY_CFG           0x2A4u
-#define SE_UART_RX_PARITY_CFG           0x2A8u
-#define SE_UART_MANUAL_RFR              0x2ACu
-#define SE_GENI_M_CMD0                  0x600u
-#define SE_GENI_M_CMD_CTRL_REG          0x604u
-#define SE_GENI_M_IRQ_STATUS            0x610u
-#define SE_GENI_M_IRQ_EN                0x614u
-#define SE_GENI_M_IRQ_CLEAR             0x618u
-#define SE_GENI_S_CMD0                  0x630u
-#define SE_GENI_S_CMD_CTRL_REG          0x634u
-#define SE_GENI_S_IRQ_STATUS            0x640u
-#define SE_GENI_S_IRQ_EN                0x644u
-#define SE_GENI_S_IRQ_CLEAR             0x648u
-#define SE_GENI_TX_FIFOn                0x700u
-#define SE_GENI_RX_FIFOn                0x780u
-#define SE_GENI_TX_FIFO_STATUS          0x800u
-#define SE_GENI_RX_FIFO_STATUS          0x804u
-#define SE_GENI_TX_WATERMARK_REG        0x80Cu
-#define SE_GENI_RX_WATERMARK_REG        0x810u
-#define SE_GENI_RX_RFR_WATERMARK_REG    0x814u
-#define SE_GSI_EVENT_EN                 0xE18u
-#define SE_IRQ_EN                       0xE1Cu
-#define SE_HW_PARAM_0                   0xE24u
-#define SE_HW_PARAM_1                   0xE28u
-#define SE_DMA_GENERAL_CFG              0xE30u
+#define GENI_FORCE_DEFAULT_REG       0x020u
+#define GENI_OUTPUT_CTRL             0x024u
+#define SE_GENI_CGC_CTRL             0x028u
+#define SE_GENI_STATUS               0x040u
+#define GENI_SER_M_CLK_CFG           0x048u
+#define GENI_SER_S_CLK_CFG           0x04Cu
+#define GENI_FW_REVISION_RO          0x068u
+#define SE_GENI_CLK_SEL              0x07Cu
+#define SE_UART_LOOPBACK_CFG         0x22Cu
+#define SE_GENI_DMA_MODE_EN          0x258u
+#define SE_UART_TX_TRANS_CFG         0x25Cu
+#define SE_GENI_TX_PACKING_CFG0      0x260u
+#define SE_GENI_TX_PACKING_CFG1      0x264u
+#define SE_UART_TX_WORD_LEN          0x268u
+#define SE_UART_TX_STOP_BIT_LEN      0x26Cu
+#define SE_UART_TX_TRANS_LEN         0x270u
+#define SE_UART_RX_TRANS_CFG         0x280u
+#define SE_GENI_RX_PACKING_CFG0      0x284u
+#define SE_GENI_RX_PACKING_CFG1      0x288u
+#define SE_UART_RX_WORD_LEN          0x28Cu
+#define SE_UART_RX_STALE_CNT         0x294u
+#define SE_UART_TX_PARITY_CFG        0x2A4u
+#define SE_UART_RX_PARITY_CFG        0x2A8u
+#define SE_UART_MANUAL_RFR           0x2ACu
+#define SE_GENI_M_CMD0               0x600u
+#define SE_GENI_M_CMD_CTRL_REG       0x604u
+#define SE_GENI_M_IRQ_STATUS         0x610u
+#define SE_GENI_M_IRQ_EN             0x614u
+#define SE_GENI_M_IRQ_CLEAR          0x618u
+#define SE_GENI_S_CMD0               0x630u
+#define SE_GENI_S_CMD_CTRL_REG       0x634u
+#define SE_GENI_S_IRQ_STATUS         0x640u
+#define SE_GENI_S_IRQ_EN             0x644u
+#define SE_GENI_S_IRQ_CLEAR          0x648u
+#define SE_GENI_TX_FIFOn             0x700u
+#define SE_GENI_RX_FIFOn             0x780u
+#define SE_GENI_TX_FIFO_STATUS       0x800u
+#define SE_GENI_RX_FIFO_STATUS       0x804u
+#define SE_GENI_TX_WATERMARK_REG     0x80Cu
+#define SE_GENI_RX_WATERMARK_REG     0x810u
+#define SE_GENI_RX_RFR_WATERMARK_REG 0x814u
+#define SE_GSI_EVENT_EN              0xE18u
+#define SE_IRQ_EN                    0xE1Cu
+#define SE_HW_PARAM_0                0xE24u
+#define SE_HW_PARAM_1                0xE28u
+#define SE_DMA_GENERAL_CFG           0xE30u
 
-#define M_GENI_CMD_ACTIVE               BIT(0)
-#define S_GENI_CMD_ACTIVE               BIT(12)
-#define M_CMD_DONE_EN                   BIT(0)
-#define M_CMD_CANCEL_EN                 BIT(4)
-#define M_CMD_ABORT_EN                  BIT(5)
-#define S_CMD_CANCEL_EN                 BIT(4)
-#define S_CMD_ABORT_EN                  BIT(5)
-#define S_RX_FIFO_WATERMARK_EN          BIT(26)
-#define S_RX_FIFO_LAST_EN               BIT(27)
-#define GENI_M_IRQ_EN                   BIT(2)
-#define GENI_S_IRQ_EN                   BIT(3)
-#define RX_LAST                         BIT(31)
-#define RX_LAST_BYTE_VALID_MSK          (7u << 28)
-#define RX_LAST_BYTE_VALID_SHFT         28
-#define RX_FIFO_WC_MSK                  0x01FFFFFFu
+#define M_GENI_CMD_ACTIVE       BIT(0)
+#define S_GENI_CMD_ACTIVE       BIT(12)
+#define M_CMD_DONE_EN           BIT(0)
+#define M_CMD_CANCEL_EN         BIT(4)
+#define M_CMD_ABORT_EN          BIT(5)
+#define S_CMD_CANCEL_EN         BIT(4)
+#define S_CMD_ABORT_EN          BIT(5)
+#define S_RX_FIFO_WATERMARK_EN  BIT(26)
+#define S_RX_FIFO_LAST_EN       BIT(27)
+#define GENI_M_IRQ_EN           BIT(2)
+#define GENI_S_IRQ_EN           BIT(3)
+#define RX_LAST                 BIT(31)
+#define RX_LAST_BYTE_VALID_MSK  (7u << 28)
+#define RX_LAST_BYTE_VALID_SHFT 28
+#define RX_FIFO_WC_MSK          0x01FFFFFFu
 
 /* QCA6390 EDL / HCI constants */
-#define QCA_BAUDRATE_115200             0x00
-#define QCA_BAUDRATE_2000000            0x0D
-#define QCA_BAUDRATE_3200000            0x11
+#define QCA_BAUDRATE_115200  0x00
+#define QCA_BAUDRATE_2000000 0x0D
+#define QCA_BAUDRATE_3200000 0x11
 
-#define EDL_PATCH_CMD_OPCODE            0xFC00
-#define EDL_PATCH_VER_REQ_CMD           0x19
-#define EDL_PATCH_TLV_REQ_CMD           0x1E
-#define MAX_SIZE_PER_TLV_SEGMENT        243
+#define EDL_PATCH_CMD_OPCODE     0xFC00
+#define EDL_PATCH_VER_REQ_CMD    0x19
+#define EDL_PATCH_TLV_REQ_CMD    0x1E
+#define MAX_SIZE_PER_TLV_SEGMENT 243
 
-#define EDL_TAG_ID_BD_ADDR              2
-#define EDL_TAG_ID_HCI                  17
-#define EDL_TAG_ID_DEEP_SLEEP           27
+#define EDL_TAG_ID_BD_ADDR    2
+#define EDL_TAG_ID_HCI        17
+#define EDL_TAG_ID_DEEP_SLEEP 27
 
-#define QCA_SKIP_EVT_NONE               0
-#define QCA_SKIP_EVT_VSE                1
-#define QCA_SKIP_EVT_CC                 2
-#define QCA_SKIP_EVT_VSE_CC             3
+#define QCA_SKIP_EVT_NONE   0
+#define QCA_SKIP_EVT_VSE    1
+#define QCA_SKIP_EVT_CC     2
+#define QCA_SKIP_EVT_VSE_CC 3
 
 /* ---- Simple File Logger (\SystemRoot\Temp\umi-bt.log) ---- */
 static HANDLE g_LogHandle = NULL;
@@ -139,9 +139,9 @@ static void bt_log_init(void)
     IO_STATUS_BLOCK iosb;
     RtlInitUnicodeString(&path, L"\\SystemRoot\\Temp\\umi-bt.log");
     InitializeObjectAttributes(&oa, &path, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
-    ZwCreateFile(&g_LogHandle, FILE_GENERIC_WRITE | SYNCHRONIZE, &oa, &iosb, NULL,
-                 FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ | FILE_SHARE_WRITE,
-                 FILE_OVERWRITE_IF, FILE_SYNCHRONOUS_IO_NONALERT | FILE_WRITE_THROUGH, NULL, 0);
+    ZwCreateFile(&g_LogHandle, FILE_GENERIC_WRITE | SYNCHRONIZE, &oa, &iosb, NULL, FILE_ATTRIBUTE_NORMAL,
+                 FILE_SHARE_READ | FILE_SHARE_WRITE, FILE_OVERWRITE_IF,
+                 FILE_SYNCHRONOUS_IO_NONALERT | FILE_WRITE_THROUGH, NULL, 0);
 }
 
 static void bt_log_close(void)
@@ -166,21 +166,36 @@ static void bt_log(const char *fmt, ...)
             p++;
             if (*p == 's') {
                 const char *s = va_arg(ap, const char *);
-                if (!s) s = "(null)";
-                while (*s && len < (int)sizeof(buf) - 3) buf[len++] = *s++;
+                if (!s)
+                    s = "(null)";
+                while (*s && len < (int)sizeof(buf) - 3)
+                    buf[len++] = *s++;
             } else if (*p == 'u' || *p == 'd') {
                 int is_signed = (*p == 'd');
                 long long v = is_signed ? (long long)va_arg(ap, int) : (long long)va_arg(ap, unsigned int);
-                if (is_signed && v < 0) { buf[len++] = '-'; v = -v; }
-                char tmp[24]; int n = 0;
-                do { tmp[n++] = (char)('0' + (v % 10)); v /= 10; } while (v && n < 24);
-                while (n-- > 0 && len < (int)sizeof(buf) - 3) buf[len++] = tmp[n];
+                if (is_signed && v < 0) {
+                    buf[len++] = '-';
+                    v = -v;
+                }
+                char tmp[24];
+                int n = 0;
+                do {
+                    tmp[n++] = (char)('0' + (v % 10));
+                    v /= 10;
+                } while (v && n < 24);
+                while (n-- > 0 && len < (int)sizeof(buf) - 3)
+                    buf[len++] = tmp[n];
             } else if (*p == 'x' || *p == 'X') {
                 unsigned int v = va_arg(ap, unsigned int);
                 const char *hex = (*p == 'X') ? "0123456789ABCDEF" : "0123456789abcdef";
-                char tmp[16]; int n = 0;
-                do { tmp[n++] = hex[v & 0xF]; v >>= 4; } while (v && n < 16);
-                while (n-- > 0 && len < (int)sizeof(buf) - 3) buf[len++] = tmp[n];
+                char tmp[16];
+                int n = 0;
+                do {
+                    tmp[n++] = hex[v & 0xF];
+                    v >>= 4;
+                } while (v && n < 16);
+                while (n-- > 0 && len < (int)sizeof(buf) - 3)
+                    buf[len++] = tmp[n];
             } else {
                 buf[len++] = *p;
             }
@@ -239,9 +254,8 @@ static u8 *load_fw_file(const WCHAR *full_path, u32 *out_size)
     RtlInitUnicodeString(&path, full_path);
     InitializeObjectAttributes(&oa, &path, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
 
-    st = ZwCreateFile(&h, FILE_GENERIC_READ | SYNCHRONIZE, &oa, &iosb, NULL,
-                      FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ, FILE_OPEN,
-                      FILE_SYNCHRONOUS_IO_NONALERT, NULL, 0);
+    st = ZwCreateFile(&h, FILE_GENERIC_READ | SYNCHRONIZE, &oa, &iosb, NULL, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ,
+                      FILE_OPEN, FILE_SYNCHRONOUS_IO_NONALERT, NULL, 0);
     if (!NT_SUCCESS(st)) {
         bt_log("load_fw open failed st=0x%x", (u32)st);
         return NULL;
@@ -273,72 +287,72 @@ static u8 *load_fw_file(const WCHAR *full_path, u32 *out_size)
 }
 
 /* ---- H4 Packet Queue & Driver Context ---- */
-#define RX_RING_SIZE   16384
-#define MAX_HCI_PKT    2048
+#define RX_RING_SIZE 16384
+#define MAX_HCI_PKT  2048
 
 typedef struct _HCI_RX_PACKET {
     LIST_ENTRY Link;
-    u8         Type;
-    u32        Len;
-    u8         Data[1];
+    u8 Type;
+    u32 Len;
+    u8 Data[1];
 } HCI_RX_PACKET;
 
 typedef struct _FDO_CONTEXT {
-    WDFDEVICE       Device;
-    WDFDEVICE       ChildPdo;
-    WDFINTERRUPT    Interrupt;
-    WDFTIMER        RxPollTimer;
-    WDFWORKITEM     IbsAckWorkItem;
-    WDFQUEUE        ReadEventQueue;
-    WDFQUEUE        ReadAclQueue;
-    WDFQUEUE        WriteQueue;
+    WDFDEVICE Device;
+    WDFDEVICE ChildPdo;
+    WDFINTERRUPT Interrupt;
+    WDFTIMER RxPollTimer;
+    WDFWORKITEM IbsAckWorkItem;
+    WDFQUEUE ReadEventQueue;
+    WDFQUEUE ReadAclQueue;
+    WDFQUEUE WriteQueue;
 
-    KMUTEX          TxMutex;
-    KEVENT          WakeAckEvent;
+    KMUTEX TxMutex;
+    KEVENT WakeAckEvent;
     volatile BOOLEAN ChipSleeping;
-    u32             IbsWakeIndCount;
+    u32 IbsWakeIndCount;
 
-    volatile u8    *Gcc;
-    volatile u8    *Tlmm;
-    volatile u8    *Uart;
-    BOOLEAN         UartMappedFromCrs;
+    volatile u8 *Gcc;
+    volatile u8 *Tlmm;
+    volatile u8 *Uart;
+    BOOLEAN UartMappedFromCrs;
 
-    u32             TxFifoDepth;
-    u32             RxFifoDepth;
-    BOOLEAN         IrqRunning;
-    BOOLEAN         HwReady;
+    u32 TxFifoDepth;
+    u32 RxFifoDepth;
+    BOOLEAN IrqRunning;
+    BOOLEAN HwReady;
 
     /* Raw byte ring written by ISR, consumed by DPC */
-    WDFSPINLOCK     RingLock;
-    u8              RxRing[RX_RING_SIZE];
-    u32             RxHead;
-    u32             RxTail;
+    WDFSPINLOCK RingLock;
+    u8 RxRing[RX_RING_SIZE];
+    u32 RxHead;
+    u32 RxTail;
 
     /* H4 Framer state (DPC-only) */
-    u32             FrameState; /* 0=type, 1=hdr, 2=payload */
-    u8              FrameType;
-    u32             FrameHdrLen;
-    u32             FrameExpected;
-    u32             FramePos;
-    u8              FrameBuf[MAX_HCI_PKT];
+    u32 FrameState; /* 0=type, 1=hdr, 2=payload */
+    u8 FrameType;
+    u32 FrameHdrLen;
+    u32 FrameExpected;
+    u32 FramePos;
+    u8 FrameBuf[MAX_HCI_PKT];
 
     /* Completed RX H4 packets waiting for IOCTL_BTHX_READ_HCI (split by Event vs ACL!) */
-    WDFSPINLOCK     PktLock;
-    LIST_ENTRY      RxEventList;
-    u32             RxEventCount;
-    LIST_ENTRY      RxAclList;
-    u32             RxAclCount;
+    WDFSPINLOCK PktLock;
+    LIST_ENTRY RxEventList;
+    u32 RxEventCount;
+    LIST_ENTRY RxAclList;
+    u32 RxAclCount;
 
     /* Stats */
-    u32             TxCount;
-    u32             RxCount;
-    u32             IsrCount;
-    u32             PollDrainCount;
-    u32             RxBytesTotal;
-    u32             LastSIrq;
-    u8              FirstRxBytes[16];
-    u32             FirstRxLen;
-    u32             IoctlLogCount;
+    u32 TxCount;
+    u32 RxCount;
+    u32 IsrCount;
+    u32 PollDrainCount;
+    u32 RxBytesTotal;
+    u32 LastSIrq;
+    u8 FirstRxBytes[16];
+    u32 FirstRxLen;
+    u32 IoctlLogCount;
 } FDO_CONTEXT, *PFDO_CONTEXT;
 
 WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(FDO_CONTEXT, GetFdoContext)
@@ -355,7 +369,8 @@ static BOOLEAN gcc_enable_vote_bit(volatile u8 *gcc, u32 vote_bit, u32 cbcr_off)
     u32 v = rd32(gcc, GCC_APCS_CLK_BRANCH_ENA_VOTE_1);
     wr32(gcc, GCC_APCS_CLK_BRANCH_ENA_VOTE_1, v | vote_bit);
     for (u32 i = 0; i < 1000; i++) {
-        if ((rd32(gcc, cbcr_off) & BIT(31)) == 0) return TRUE;
+        if ((rd32(gcc, cbcr_off) & BIT(31)) == 0)
+            return TRUE;
         KeStallExecutionProcessor(10);
     }
     bt_log("gcc vote bit 0x%x cbcr 0x%x timeout (val=0x%x)", vote_bit, cbcr_off, rd32(gcc, cbcr_off));
@@ -375,7 +390,8 @@ static BOOLEAN gcc_set_uart6_rcg(volatile u8 *gcc, u32 src_sel, u32 hid_div, u32
     wr32(gcc, cmd + 0x04, cfg);
     wr32(gcc, cmd, rd32(gcc, cmd) | 1u);
     for (u32 i = 0; i < 1000; i++) {
-        if ((rd32(gcc, cmd) & 1u) == 0) return TRUE;
+        if ((rd32(gcc, cmd) & 1u) == 0)
+            return TRUE;
         KeStallExecutionProcessor(10);
     }
     bt_log("gcc_set_uart6_rcg update timeout cmd=0x%x", rd32(gcc, cmd));
@@ -423,20 +439,23 @@ static void uart_stop_rx(PFDO_CONTEXT fdo)
     if (rd32(fdo->Uart, SE_GENI_STATUS) & S_GENI_CMD_ACTIVE) {
         wr32(fdo->Uart, SE_GENI_S_CMD_CTRL_REG, BIT(2)); /* CANCEL */
         for (u32 i = 0; i < 1000; i++) {
-            if (rd32(fdo->Uart, SE_GENI_S_IRQ_STATUS) & S_CMD_CANCEL_EN) break;
+            if (rd32(fdo->Uart, SE_GENI_S_IRQ_STATUS) & S_CMD_CANCEL_EN)
+                break;
             KeStallExecutionProcessor(10);
         }
         if (rd32(fdo->Uart, SE_GENI_STATUS) & S_GENI_CMD_ACTIVE) {
             wr32(fdo->Uart, SE_GENI_S_CMD_CTRL_REG, BIT(1)); /* ABORT */
             for (u32 i = 0; i < 1000; i++) {
-                if (rd32(fdo->Uart, SE_GENI_S_IRQ_STATUS) & S_CMD_ABORT_EN) break;
+                if (rd32(fdo->Uart, SE_GENI_S_IRQ_STATUS) & S_CMD_ABORT_EN)
+                    break;
                 KeStallExecutionProcessor(10);
             }
         }
     }
     /* Drain stale RX FIFO */
     for (u32 i = 0; i < 64; i++) {
-        if ((rd32(fdo->Uart, SE_GENI_RX_FIFO_STATUS) & RX_FIFO_WC_MSK) == 0) break;
+        if ((rd32(fdo->Uart, SE_GENI_RX_FIFO_STATUS) & RX_FIFO_WC_MSK) == 0)
+            break;
         (void)rd32(fdo->Uart, SE_GENI_RX_FIFOn);
     }
     wr32(fdo->Uart, SE_GENI_S_IRQ_CLEAR, 0xFFFFFFFFu);
@@ -454,7 +473,8 @@ static BOOLEAN uart_tx_bytes(PFDO_CONTEXT fdo, const u8 *buf, u32 len)
     u32 offset = 0;
     while (offset < len) {
         u32 chunk = len - offset;
-        if (chunk > 48) chunk = 48; /* Keep within 64-byte FIFO */
+        if (chunk > 48)
+            chunk = 48; /* Keep within 64-byte FIFO */
 
         /* Wait for previous M_CMD to complete */
         u64 deadline = now_ms() + 1000;
@@ -474,7 +494,8 @@ static BOOLEAN uart_tx_bytes(PFDO_CONTEXT fdo, const u8 *buf, u32 len)
         while (i < chunk) {
             /* Wait if TX FIFO full */
             while ((rd32(fdo->Uart, SE_GENI_TX_FIFO_STATUS) & 0x0FFFFFFFu) >= fdo->TxFifoDepth) {
-                if (now_ms() > deadline) return FALSE;
+                if (now_ms() > deadline)
+                    return FALSE;
                 KeStallExecutionProcessor(10);
             }
             u32 word = 0;
@@ -506,14 +527,16 @@ static u32 uart_poll_drain_to_ring(PFDO_CONTEXT fdo)
 {
     u32 total = 0;
     u32 s_irq = rd32(fdo->Uart, SE_GENI_S_IRQ_STATUS);
-    if (s_irq) wr32(fdo->Uart, SE_GENI_S_IRQ_CLEAR, s_irq);
+    if (s_irq)
+        wr32(fdo->Uart, SE_GENI_S_IRQ_CLEAR, s_irq);
 
     u32 st = rd32(fdo->Uart, SE_GENI_RX_FIFO_STATUS);
     u32 wc = st & RX_FIFO_WC_MSK;
     BOOLEAN rx_last = (st & RX_LAST) != 0;
     u32 last_valid = (st & RX_LAST_BYTE_VALID_MSK) >> RX_LAST_BYTE_VALID_SHFT;
 
-    if (wc == 0) return 0;
+    if (wc == 0)
+        return 0;
 
     for (u32 w = 0; w < wc; w++) {
         u32 word = rd32(fdo->Uart, SE_GENI_RX_FIFOn);
@@ -538,8 +561,10 @@ static BOOLEAN uart_poll_read_byte(PFDO_CONTEXT fdo, u8 *out, u32 timeout_ms)
     u64 deadline = now_ms() + timeout_ms;
     while (fdo->RxTail == fdo->RxHead) {
         uart_poll_drain_to_ring(fdo);
-        if (fdo->RxTail != fdo->RxHead) break;
-        if (now_ms() > deadline) return FALSE;
+        if (fdo->RxTail != fdo->RxHead)
+            break;
+        if (now_ms() > deadline)
+            return FALSE;
         KeStallExecutionProcessor(50);
     }
     *out = fdo->RxRing[fdo->RxTail];
@@ -548,20 +573,26 @@ static BOOLEAN uart_poll_read_byte(PFDO_CONTEXT fdo, u8 *out, u32 timeout_ms)
 }
 
 /* Read one complete H4 Event packet (type 0x04) during init */
-static BOOLEAN qca_poll_read_event(PFDO_CONTEXT fdo, u8 *evt_code, u8 *payload, u32 max_len, u32 *out_len, u32 timeout_ms)
+static BOOLEAN qca_poll_read_event(PFDO_CONTEXT fdo, u8 *evt_code, u8 *payload, u32 max_len, u32 *out_len,
+                                   u32 timeout_ms)
 {
     u8 b = 0;
     u64 deadline = now_ms() + timeout_ms;
     while (now_ms() <= deadline) {
-        if (!uart_poll_read_byte(fdo, &b, 50)) continue;
+        if (!uart_poll_read_byte(fdo, &b, 50))
+            continue;
         if (b == 0x04) {
             u8 ec = 0, plen = 0;
-            if (!uart_poll_read_byte(fdo, &ec, 500)) return FALSE;
-            if (!uart_poll_read_byte(fdo, &plen, 500)) return FALSE;
+            if (!uart_poll_read_byte(fdo, &ec, 500))
+                return FALSE;
+            if (!uart_poll_read_byte(fdo, &plen, 500))
+                return FALSE;
             for (u32 i = 0; i < plen; i++) {
                 u8 d = 0;
-                if (!uart_poll_read_byte(fdo, &d, 500)) return FALSE;
-                if (i < max_len) payload[i] = d;
+                if (!uart_poll_read_byte(fdo, &d, 500))
+                    return FALSE;
+                if (i < max_len)
+                    payload[i] = d;
             }
             *evt_code = ec;
             *out_len = plen;
@@ -578,7 +609,8 @@ static BOOLEAN qca_send_hci_cmd(PFDO_CONTEXT fdo, u16 opcode, const u8 *params, 
     pkt[1] = (u8)(opcode & 0xFFu);
     pkt[2] = (u8)((opcode >> 8) & 0xFFu);
     pkt[3] = plen;
-    if (plen && params) RtlCopyMemory(pkt + 4, params, plen);
+    if (plen && params)
+        RtlCopyMemory(pkt + 4, params, plen);
     return uart_tx_bytes(fdo, pkt, (u32)plen + 4);
 }
 
@@ -637,7 +669,8 @@ static BOOLEAN qca_download_tlv_buf(PFDO_CONTEXT fdo, u8 *data, u32 size, u8 dnl
 
 static void qca_patch_nvm(u8 *data, u32 size, u8 target_baud_code)
 {
-    if (size < 4) return;
+    if (size < 4)
+        return;
     u32 type_len = *(u32 *)data;
     u8 type = (u8)(type_len & 0xFFu);
     u32 length = type_len >> 8;
@@ -649,14 +682,16 @@ static void qca_patch_nvm(u8 *data, u32 size, u8 target_baud_code)
         length = type_len >> 8;
         base_off = 8;
     }
-    if (type != 2 || base_off + length > size) return;
+    if (type != 2 || base_off + length > size)
+        return;
 
     u32 idx = 0;
     while (idx + 12 <= length) {
         u8 *hdr = data + base_off + idx;
-        u16 tag_id  = (u16)(hdr[0] | ((u16)hdr[1] << 8));
+        u16 tag_id = (u16)(hdr[0] | ((u16)hdr[1] << 8));
         u16 tag_len = (u16)(hdr[2] | ((u16)hdr[3] << 8));
-        if (idx + 12 + tag_len > length) break;
+        if (idx + 12 + tag_len > length)
+            break;
         u8 *val = hdr + 12;
 
         if (tag_id == EDL_TAG_ID_HCI && tag_len >= 3) {
@@ -671,8 +706,12 @@ static void qca_patch_nvm(u8 *data, u32 size, u8 target_baud_code)
         } else if (tag_id == EDL_TAG_ID_BD_ADDR && tag_len == 6) {
             /* Ensure a valid locally-administered BD_ADDR if stock NVM has placeholder */
             if (val[2] == 0 && val[3] == 0 && val[4] == 0 && val[5] == 0) {
-                val[0] = 0x10; val[1] = 0x50; val[2] = 0x82;
-                val[3] = 0xAD; val[4] = 0x5A; val[5] = 0x02;
+                val[0] = 0x10;
+                val[1] = 0x50;
+                val[2] = 0x82;
+                val[3] = 0xAD;
+                val[4] = 0x5A;
+                val[5] = 0x02;
                 bt_log("patched NVM tag 2 (BD_ADDR) to 02:5A:AD:82:50:10");
             }
         }
@@ -710,11 +749,12 @@ static BOOLEAN umi_bt_hw_and_qca_init(PFDO_CONTEXT fdo)
     u32 hw1 = rd32(fdo->Uart, SE_HW_PARAM_1);
     fdo->TxFifoDepth = (hw0 >> 16) & 0x3Fu;
     fdo->RxFifoDepth = (hw1 >> 16) & 0x3Fu;
-    if (fdo->TxFifoDepth == 0) fdo->TxFifoDepth = 16;
-    if (fdo->RxFifoDepth == 0) fdo->RxFifoDepth = 16;
+    if (fdo->TxFifoDepth == 0)
+        fdo->TxFifoDepth = 16;
+    if (fdo->RxFifoDepth == 0)
+        fdo->RxFifoDepth = 16;
 
-    bt_log("UART6 fw_rev=0x%x proto=%u tx_fifo=%u rx_fifo=%u",
-           fw_rev, proto, fdo->TxFifoDepth, fdo->RxFifoDepth);
+    bt_log("UART6 fw_rev=0x%x proto=%u tx_fifo=%u rx_fifo=%u", fw_rev, proto, fdo->TxFifoDepth, fdo->RxFifoDepth);
     if (proto != 2) {
         bt_log("WARNING: UART6 proto=%u (expected 2=UART)", proto);
     }
@@ -751,8 +791,7 @@ static BOOLEAN umi_bt_hw_and_qca_init(PFDO_CONTEXT fdo)
     wr32(fdo->Uart, SE_UART_MANUAL_RFR, 0u); /* Auto HW RFR */
 
     wr32(fdo->Uart, SE_GENI_RX_WATERMARK_REG, 2u);
-    wr32(fdo->Uart, SE_GENI_RX_RFR_WATERMARK_REG,
-         (fdo->RxFifoDepth > 2) ? (fdo->RxFifoDepth - 2) : 2);
+    wr32(fdo->Uart, SE_GENI_RX_RFR_WATERMARK_REG, (fdo->RxFifoDepth > 2) ? (fdo->RxFifoDepth - 2) : 2);
 
     uart_set_baud(fdo, 115200);
     fdo->RxHead = fdo->RxTail = 0;
@@ -774,10 +813,8 @@ static BOOLEAN umi_bt_hw_and_qca_init(PFDO_CONTEXT fdo)
         /* QCA6390 sends Command Complete (0x0E) + possibly Vendor Event (0xFF) */
         for (u32 ev = 0; ev < 2; ev++) {
             if (qca_poll_read_event(fdo, &ec, rsp, sizeof(rsp), &rlen, 1000)) {
-                bt_log("EDL rsp evt=0x%x len=%u b0=0x%x b1=0x%x b2=0x%x b3=0x%x",
-                       (u32)ec, rlen,
-                       rlen > 0 ? rsp[0] : 0, rlen > 1 ? rsp[1] : 0,
-                       rlen > 2 ? rsp[2] : 0, rlen > 3 ? rsp[3] : 0);
+                bt_log("EDL rsp evt=0x%x len=%u b0=0x%x b1=0x%x b2=0x%x b3=0x%x", (u32)ec, rlen, rlen > 0 ? rsp[0] : 0,
+                       rlen > 1 ? rsp[1] : 0, rlen > 2 ? rsp[2] : 0, rlen > 3 ? rsp[3] : 0);
                 if (ec == 0xFF || (ec == 0x0E && rlen >= 5)) {
                     got_ver = TRUE;
                 }
@@ -814,7 +851,8 @@ static BOOLEAN umi_bt_hw_and_qca_init(PFDO_CONTEXT fdo)
     u8 patch_dnld_mode = (fw_size > 14) ? fw_buf[14] : QCA_SKIP_EVT_NONE;
     BOOLEAN ok = qca_download_tlv_buf(fdo, fw_buf, fw_size, patch_dnld_mode, "htbtfw20.tlv");
     ExFreePoolWithTag(fw_buf, UMI_BT_TAG);
-    if (!ok) return FALSE;
+    if (!ok)
+        return FALSE;
     sleep_ms(50);
 
     /* 7. Load, patch & download htnv20.bin */
@@ -827,30 +865,32 @@ static BOOLEAN umi_bt_hw_and_qca_init(PFDO_CONTEXT fdo)
     qca_patch_nvm(nvm_buf, nvm_size, QCA_BAUDRATE_2000000);
     ok = qca_download_tlv_buf(fdo, nvm_buf, nvm_size, QCA_SKIP_EVT_NONE, "htnv20.bin");
     ExFreePoolWithTag(nvm_buf, UMI_BT_TAG);
-    if (!ok) return FALSE;
+    if (!ok)
+        return FALSE;
     sleep_ms(50);
 
     /* 8. Send standard HCI Reset (0x0C03) to verify firmware is live */
     bt_log("Sending HCI Reset (0x0C03)...");
-    if (!qca_send_hci_cmd(fdo, 0x0C03, NULL, 0)) return FALSE;
+    if (!qca_send_hci_cmd(fdo, 0x0C03, NULL, 0))
+        return FALSE;
     if (!qca_poll_read_event(fdo, &ec, rsp, sizeof(rsp), &rlen, 2000)) {
         bt_log("ERROR: HCI Reset timed out!");
         return FALSE;
     }
-    bt_log("HCI Reset response: evt=0x%x len=%u status=0x%x",
-           (u32)ec, rlen, rlen >= 4 ? rsp[3] : 0xFFu);
+    bt_log("HCI Reset response: evt=0x%x len=%u status=0x%x", (u32)ec, rlen, rlen >= 4 ? rsp[3] : 0xFFu);
 
     fdo->HwReady = TRUE;
     return TRUE;
 }
 
 /* ---- Helper to extract METHOD_NEITHER / Buffered IOCTL buffers safely ---- */
-static void get_bthx_buffers(WDFREQUEST Request, PVOID *in_buf, size_t *in_sz,
-                             PVOID *out_buf, size_t *out_sz)
+static void get_bthx_buffers(WDFREQUEST Request, PVOID *in_buf, size_t *in_sz, PVOID *out_buf, size_t *out_sz)
 {
     WDFMEMORY mem = NULL;
-    *in_buf = NULL;  *in_sz = 0;
-    *out_buf = NULL; *out_sz = 0;
+    *in_buf = NULL;
+    *in_sz = 0;
+    *out_buf = NULL;
+    *out_sz = 0;
 
     if (NT_SUCCESS(WdfRequestRetrieveInputMemory(Request, &mem)) && mem) {
         *in_buf = WdfMemoryGetBuffer(mem, in_sz);
@@ -867,7 +907,8 @@ static void get_bthx_buffers(WDFREQUEST Request, PVOID *in_buf, size_t *in_sz,
             PIO_STACK_LOCATION sp = IoGetCurrentIrpStackLocation(irp);
             if (!*in_buf && sp->Parameters.DeviceIoControl.InputBufferLength > 0) {
                 PVOID p = sp->Parameters.DeviceIoControl.Type3InputBuffer;
-                if (!p) p = irp->AssociatedIrp.SystemBuffer;
+                if (!p)
+                    p = irp->AssociatedIrp.SystemBuffer;
                 if (p) {
                     *in_buf = p;
                     *in_sz = sp->Parameters.DeviceIoControl.InputBufferLength;
@@ -875,7 +916,8 @@ static void get_bthx_buffers(WDFREQUEST Request, PVOID *in_buf, size_t *in_sz,
             }
             if (!*out_buf && sp->Parameters.DeviceIoControl.OutputBufferLength > 0) {
                 PVOID p = irp->UserBuffer;
-                if (!p) p = irp->AssociatedIrp.SystemBuffer;
+                if (!p)
+                    p = irp->AssociatedIrp.SystemBuffer;
                 if (p) {
                     *out_buf = p;
                     *out_sz = sp->Parameters.DeviceIoControl.OutputBufferLength;
@@ -907,7 +949,8 @@ static void umi_bt_try_complete_read_type(PFDO_CONTEXT fdo, u8 pkt_type)
         }
         WdfSpinLockRelease(fdo->PktLock);
 
-        if (!req || !pkt) break;
+        if (!req || !pkt)
+            break;
 
         PVOID in_buf = NULL, out_buf = NULL;
         size_t in_sz = 0, out_sz = 0;
@@ -930,11 +973,13 @@ static void umi_bt_try_complete_read_type(PFDO_CONTEXT fdo, u8 pkt_type)
 
 static void umi_bt_enqueue_rx_packet(PFDO_CONTEXT fdo, u8 type, const u8 *data, u32 len)
 {
-    if (type != HciPacketEvent && type != HciPacketAclData) return;
+    if (type != HciPacketEvent && type != HciPacketAclData)
+        return;
 
-    HCI_RX_PACKET *pkt = (HCI_RX_PACKET *)ExAllocatePool2(
-        POOL_FLAG_NON_PAGED, FIELD_OFFSET(HCI_RX_PACKET, Data) + len, UMI_BT_TAG);
-    if (!pkt) return;
+    HCI_RX_PACKET *pkt =
+        (HCI_RX_PACKET *)ExAllocatePool2(POOL_FLAG_NON_PAGED, FIELD_OFFSET(HCI_RX_PACKET, Data) + len, UMI_BT_TAG);
+    if (!pkt)
+        return;
 
     pkt->Type = type;
     pkt->Len = len;
@@ -958,7 +1003,8 @@ static void umi_bt_enqueue_rx_packet(PFDO_CONTEXT fdo, u8 type, const u8 *data, 
     }
     WdfSpinLockRelease(fdo->PktLock);
 
-    if (pkt) ExFreePoolWithTag(pkt, UMI_BT_TAG);
+    if (pkt)
+        ExFreePoolWithTag(pkt, UMI_BT_TAG);
 }
 
 /* Qualcomm In-Band Sleep (IBS) protocol bytes */
@@ -969,7 +1015,8 @@ static void umi_bt_enqueue_rx_packet(PFDO_CONTEXT fdo, u8 type, const u8 *data, 
 static VOID EvtIbsAckWorkItem(WDFWORKITEM WorkItem)
 {
     PFDO_CONTEXT fdo = GetFdoContext(WdfWorkItemGetParentObject(WorkItem));
-    if (!fdo->Uart || !fdo->HwReady) return;
+    if (!fdo->Uart || !fdo->HwReady)
+        return;
     u8 ack = HCI_IBS_WAKE_ACK;
     KeWaitForSingleObject(&fdo->TxMutex, Executive, KernelMode, FALSE, NULL);
     uart_tx_bytes(fdo, &ack, 1);
@@ -982,7 +1029,8 @@ static void umi_bt_feed_h4_byte(PFDO_CONTEXT fdo, u8 b)
         if (b == HCI_IBS_WAKE_IND) {
             /* QCA6390 wants to transmit: reply 0xFC (WAKE_ACK) immediately! */
             fdo->IbsWakeIndCount++;
-            if (fdo->IbsAckWorkItem) WdfWorkItemEnqueue(fdo->IbsAckWorkItem);
+            if (fdo->IbsAckWorkItem)
+                WdfWorkItemEnqueue(fdo->IbsAckWorkItem);
             return;
         } else if (b == HCI_IBS_SLEEP_IND) {
             fdo->ChipSleeping = TRUE;
@@ -1057,7 +1105,8 @@ static void umi_bt_drain_ring_to_framer(PFDO_CONTEXT fdo)
             has = TRUE;
         }
         WdfInterruptReleaseLock(fdo->Interrupt);
-        if (!has) break;
+        if (!has)
+            break;
         umi_bt_feed_h4_byte(fdo, b);
     }
     WdfSpinLockRelease(fdo->RingLock);
@@ -1102,13 +1151,15 @@ static BOOLEAN EvtInterruptIsr(WDFINTERRUPT Interrupt, ULONG MessageID)
 {
     UNREFERENCED_PARAMETER(MessageID);
     PFDO_CONTEXT fdo = GetFdoContext(WdfInterruptGetDevice(Interrupt));
-    if (!fdo->Uart || !fdo->IrqRunning) return FALSE;
+    if (!fdo->Uart || !fdo->IrqRunning)
+        return FALSE;
 
     /* Only handle enabled S_IRQ bits; never touch M_IRQ (used by polled TX) */
-    u32 s_en  = rd32(fdo->Uart, SE_GENI_S_IRQ_EN);
+    u32 s_en = rd32(fdo->Uart, SE_GENI_S_IRQ_EN);
     u32 s_raw = rd32(fdo->Uart, SE_GENI_S_IRQ_STATUS);
     u32 s_irq = s_raw & s_en;
-    if (s_irq == 0) return FALSE;
+    if (s_irq == 0)
+        return FALSE;
 
     fdo->IsrCount++;
     fdo->LastSIrq = s_raw;
@@ -1133,14 +1184,17 @@ static VOID EvtInterruptDpc(WDFINTERRUPT Interrupt, WDFOBJECT AssociatedObject)
 static VOID EvtRxPollTimer(WDFTIMER Timer)
 {
     PFDO_CONTEXT fdo = GetFdoContext(WdfTimerGetParentObject(Timer));
-    if (!fdo->Uart || !fdo->IrqRunning) return;
+    if (!fdo->Uart || !fdo->IrqRunning)
+        return;
 
     u32 added = 0;
     WdfInterruptAcquireLock(fdo->Interrupt);
     u32 s_irq = rd32(fdo->Uart, SE_GENI_S_IRQ_STATUS);
-    if (s_irq) wr32(fdo->Uart, SE_GENI_S_IRQ_CLEAR, s_irq);
+    if (s_irq)
+        wr32(fdo->Uart, SE_GENI_S_IRQ_CLEAR, s_irq);
     added = umi_bt_hw_drain_fifo_locked(fdo);
-    if (added) fdo->PollDrainCount += added;
+    if (added)
+        fdo->PollDrainCount += added;
     WdfInterruptReleaseLock(fdo->Interrupt);
 
     if (added > 0) {
@@ -1149,8 +1203,8 @@ static VOID EvtRxPollTimer(WDFTIMER Timer)
 }
 
 /* ---- BTHX IOCTL Handlers ---- */
-static VOID EvtWriteHci(WDFQUEUE Queue, WDFREQUEST Request, size_t OutputBufferLength,
-                        size_t InputBufferLength, ULONG IoControlCode)
+static VOID EvtWriteHci(WDFQUEUE Queue, WDFREQUEST Request, size_t OutputBufferLength, size_t InputBufferLength,
+                        ULONG IoControlCode)
 {
     UNREFERENCED_PARAMETER(OutputBufferLength);
     UNREFERENCED_PARAMETER(InputBufferLength);
@@ -1173,30 +1227,30 @@ static VOID EvtWriteHci(WDFQUEUE Queue, WDFREQUEST Request, size_t OutputBufferL
     }
 
     if (fdo->TxCount < 15) {
-        u16 op = (hci->Type == HciPacketCommand && hci->DataLen >= 2)
-                 ? (u16)(hci->Data[0] | ((u16)hci->Data[1] << 8)) : 0;
-        bt_log("WRITE_HCI #%u type=0x%x len=%u op=0x%x (isr=%u poll=%u rxb=%u rxp=%u sirq=0x%x)",
-               fdo->TxCount, (u32)hci->Type, hci->DataLen, (u32)op,
-               fdo->IsrCount, fdo->PollDrainCount, fdo->RxBytesTotal, fdo->RxCount, fdo->LastSIrq);
+        u16 op =
+            (hci->Type == HciPacketCommand && hci->DataLen >= 2) ? (u16)(hci->Data[0] | ((u16)hci->Data[1] << 8)) : 0;
+        bt_log("WRITE_HCI #%u type=0x%x len=%u op=0x%x (isr=%u poll=%u rxb=%u rxp=%u sirq=0x%x)", fdo->TxCount,
+               (u32)hci->Type, hci->DataLen, (u32)op, fdo->IsrCount, fdo->PollDrainCount, fdo->RxBytesTotal,
+               fdo->RxCount, fdo->LastSIrq);
         if (fdo->FirstRxLen > 0) {
-            bt_log("  first_rx(%u): %x %x %x %x %x %x %x %x",
-                   fdo->FirstRxLen,
-                   fdo->FirstRxBytes[0], fdo->FirstRxBytes[1], fdo->FirstRxBytes[2], fdo->FirstRxBytes[3],
-                   fdo->FirstRxBytes[4], fdo->FirstRxBytes[5], fdo->FirstRxBytes[6], fdo->FirstRxBytes[7]);
+            bt_log("  first_rx(%u): %x %x %x %x %x %x %x %x", fdo->FirstRxLen, fdo->FirstRxBytes[0],
+                   fdo->FirstRxBytes[1], fdo->FirstRxBytes[2], fdo->FirstRxBytes[3], fdo->FirstRxBytes[4],
+                   fdo->FirstRxBytes[5], fdo->FirstRxBytes[6], fdo->FirstRxBytes[7]);
         }
     }
 
     /* Send H4 type + payload as a single contiguous buffer */
     u32 total = 1 + hci->DataLen;
     u8 stack_buf[300];
-    u8 *tx_buf = (total <= sizeof(stack_buf)) ? stack_buf
-                 : (u8 *)ExAllocatePool2(POOL_FLAG_NON_PAGED, total, UMI_BT_TAG);
+    u8 *tx_buf =
+        (total <= sizeof(stack_buf)) ? stack_buf : (u8 *)ExAllocatePool2(POOL_FLAG_NON_PAGED, total, UMI_BT_TAG);
     if (!tx_buf) {
         WdfRequestComplete(Request, STATUS_INSUFFICIENT_RESOURCES);
         return;
     }
     tx_buf[0] = hci->Type;
-    if (hci->DataLen > 0) RtlCopyMemory(tx_buf + 1, hci->Data, hci->DataLen);
+    if (hci->DataLen > 0)
+        RtlCopyMemory(tx_buf + 1, hci->Data, hci->DataLen);
 
     KeWaitForSingleObject(&fdo->TxMutex, Executive, KernelMode, FALSE, NULL);
     if (fdo->ChipSleeping) {
@@ -1215,7 +1269,8 @@ static VOID EvtWriteHci(WDFQUEUE Queue, WDFREQUEST Request, size_t OutputBufferL
     BOOLEAN ok = uart_tx_bytes(fdo, tx_buf, total);
     KeReleaseMutex(&fdo->TxMutex, FALSE);
 
-    if (tx_buf != stack_buf) ExFreePoolWithTag(tx_buf, UMI_BT_TAG);
+    if (tx_buf != stack_buf)
+        ExFreePoolWithTag(tx_buf, UMI_BT_TAG);
     fdo->TxCount++;
 
     if (!ok) {
@@ -1231,8 +1286,8 @@ static VOID EvtWriteHci(WDFQUEUE Queue, WDFREQUEST Request, size_t OutputBufferL
     WdfRequestCompleteWithInformation(Request, STATUS_SUCCESS, info);
 }
 
-static VOID EvtPdoIoctl(WDFQUEUE Queue, WDFREQUEST Request, size_t OutputBufferLength,
-                        size_t InputBufferLength, ULONG IoControlCode)
+static VOID EvtPdoIoctl(WDFQUEUE Queue, WDFREQUEST Request, size_t OutputBufferLength, size_t InputBufferLength,
+                        ULONG IoControlCode)
 {
     UNREFERENCED_PARAMETER(OutputBufferLength);
     UNREFERENCED_PARAMETER(InputBufferLength);
@@ -1301,29 +1356,31 @@ static VOID EvtPdoIoctl(WDFQUEUE Queue, WDFREQUEST Request, size_t OutputBufferL
         break;
 
     case IOCTL_BTHX_READ_HCI: {
-        if (!in_buf || in_sz < sizeof(BTHX_HCI_PACKET_TYPE) ||
-            !out_buf || out_sz < sizeof(BTHX_HCI_READ_WRITE_CONTEXT)) {
+        if (!in_buf || in_sz < sizeof(BTHX_HCI_PACKET_TYPE) || !out_buf ||
+            out_sz < sizeof(BTHX_HCI_READ_WRITE_CONTEXT)) {
             WdfRequestComplete(Request, STATUS_INVALID_PARAMETER);
             break;
         }
         BTHX_HCI_PACKET_TYPE ptype = *(BTHX_HCI_PACKET_TYPE *)in_buf;
         if (ptype == HciPacketEvent) {
             st = WdfRequestForwardToParentDeviceIoQueue(Request, fdo->ReadEventQueue, &fwd);
-            if (!NT_SUCCESS(st)) WdfRequestComplete(Request, st);
-            else umi_bt_try_complete_read_type(fdo, HciPacketEvent);
+            if (!NT_SUCCESS(st))
+                WdfRequestComplete(Request, st);
+            else
+                umi_bt_try_complete_read_type(fdo, HciPacketEvent);
         } else if (ptype == HciPacketAclData) {
             st = WdfRequestForwardToParentDeviceIoQueue(Request, fdo->ReadAclQueue, &fwd);
-            if (!NT_SUCCESS(st)) WdfRequestComplete(Request, st);
-            else umi_bt_try_complete_read_type(fdo, HciPacketAclData);
+            if (!NT_SUCCESS(st))
+                WdfRequestComplete(Request, st);
+            else
+                umi_bt_try_complete_read_type(fdo, HciPacketAclData);
         } else {
             WdfRequestComplete(Request, STATUS_INVALID_PARAMETER);
         }
         break;
     }
 
-    default:
-        WdfRequestComplete(Request, STATUS_INVALID_DEVICE_REQUEST);
-        break;
+    default: WdfRequestComplete(Request, STATUS_INVALID_DEVICE_REQUEST); break;
     }
 }
 
@@ -1332,7 +1389,8 @@ static NTSTATUS umi_bt_create_child_pdo(PFDO_CONTEXT fdo)
 {
     NTSTATUS st;
     PWDFDEVICE_INIT init = WdfPdoInitAllocate(fdo->Device);
-    if (!init) return STATUS_INSUFFICIENT_RESOURCES;
+    if (!init)
+        return STATUS_INSUFFICIENT_RESOURCES;
 
     DECLARE_CONST_UNICODE_STRING(dev_id, L"UMI_BT\\QCA6390_H4");
     DECLARE_CONST_UNICODE_STRING(inst_id, L"0");
@@ -1342,10 +1400,14 @@ static NTSTATUS umi_bt_create_child_pdo(PFDO_CONTEXT fdo)
 
     WdfDeviceInitSetDeviceType(init, FILE_DEVICE_BLUETOOTH);
     st = WdfPdoInitAssignDeviceID(init, &dev_id);
-    if (NT_SUCCESS(st)) st = WdfPdoInitAddHardwareID(init, &dev_id);
-    if (NT_SUCCESS(st)) st = WdfPdoInitAddCompatibleID(init, &compat_id);
-    if (NT_SUCCESS(st)) st = WdfPdoInitAssignInstanceID(init, &inst_id);
-    if (NT_SUCCESS(st)) st = WdfPdoInitAddDeviceText(init, &desc, &loc, 0x0409);
+    if (NT_SUCCESS(st))
+        st = WdfPdoInitAddHardwareID(init, &dev_id);
+    if (NT_SUCCESS(st))
+        st = WdfPdoInitAddCompatibleID(init, &compat_id);
+    if (NT_SUCCESS(st))
+        st = WdfPdoInitAssignInstanceID(init, &inst_id);
+    if (NT_SUCCESS(st))
+        st = WdfPdoInitAddDeviceText(init, &desc, &loc, 0x0409);
     if (NT_SUCCESS(st)) {
         WdfPdoInitSetDefaultLocale(init, 0x0409);
         WdfPdoInitAllowForwardingRequestToParent(init);
@@ -1361,7 +1423,8 @@ static NTSTATUS umi_bt_create_child_pdo(PFDO_CONTEXT fdo)
 
     WDFDEVICE pdo = NULL;
     st = WdfDeviceCreate(&init, &attrs, &pdo);
-    if (!NT_SUCCESS(st)) return st;
+    if (!NT_SUCCESS(st))
+        return st;
 
     GetPdoContext(pdo)->Fdo = fdo;
 
@@ -1369,10 +1432,11 @@ static NTSTATUS umi_bt_create_child_pdo(PFDO_CONTEXT fdo)
     WDF_IO_QUEUE_CONFIG qcfg;
     WDF_IO_QUEUE_CONFIG_INIT_DEFAULT_QUEUE(&qcfg, WdfIoQueueDispatchParallel);
     qcfg.PowerManaged = WdfFalse;
-    qcfg.EvtIoDeviceControl         = EvtPdoIoctl;
+    qcfg.EvtIoDeviceControl = EvtPdoIoctl;
     qcfg.EvtIoInternalDeviceControl = EvtPdoIoctl;
     st = WdfIoQueueCreate(pdo, &qcfg, WDF_NO_OBJECT_ATTRIBUTES, NULL);
-    if (!NT_SUCCESS(st)) return st;
+    if (!NT_SUCCESS(st))
+        return st;
 
     WDF_DEVICE_PNP_CAPABILITIES pnp;
     WDF_DEVICE_PNP_CAPABILITIES_INIT(&pnp);
@@ -1390,12 +1454,12 @@ static NTSTATUS umi_bt_create_child_pdo(PFDO_CONTEXT fdo)
     pwr.WakeFromD2 = WdfFalse;
     pwr.WakeFromD3 = WdfFalse;
     pwr.DeviceWake = PowerDeviceUnspecified;
-    pwr.DeviceState[PowerSystemWorking]   = PowerDeviceD0;
+    pwr.DeviceState[PowerSystemWorking] = PowerDeviceD0;
     pwr.DeviceState[PowerSystemSleeping1] = PowerDeviceD0;
     pwr.DeviceState[PowerSystemSleeping2] = PowerDeviceD0;
     pwr.DeviceState[PowerSystemSleeping3] = PowerDeviceD0;
     pwr.DeviceState[PowerSystemHibernate] = PowerDeviceD3;
-    pwr.DeviceState[PowerSystemShutdown]  = PowerDeviceD3;
+    pwr.DeviceState[PowerSystemShutdown] = PowerDeviceD3;
     WdfDeviceSetPowerCapabilities(pdo, &pwr);
 
     st = WdfFdoAddStaticChild(fdo->Device, pdo);
@@ -1522,8 +1586,8 @@ static NTSTATUS EvtDriverDeviceAdd(WDFDRIVER Driver, PWDFDEVICE_INIT DeviceInit)
     WDF_PNPPOWER_EVENT_CALLBACKS_INIT(&pnp);
     pnp.EvtDevicePrepareHardware = EvtDevicePrepareHardware;
     pnp.EvtDeviceReleaseHardware = EvtDeviceReleaseHardware;
-    pnp.EvtDeviceD0Entry         = EvtDeviceD0Entry;
-    pnp.EvtDeviceD0Exit          = EvtDeviceD0Exit;
+    pnp.EvtDeviceD0Entry = EvtDeviceD0Entry;
+    pnp.EvtDeviceD0Exit = EvtDeviceD0Exit;
     WdfDeviceInitSetPnpPowerEventCallbacks(DeviceInit, &pnp);
 
     WDF_OBJECT_ATTRIBUTES attrs;
@@ -1531,7 +1595,8 @@ static NTSTATUS EvtDriverDeviceAdd(WDFDRIVER Driver, PWDFDEVICE_INIT DeviceInit)
 
     WDFDEVICE device = NULL;
     st = WdfDeviceCreate(&DeviceInit, &attrs, &device);
-    if (!NT_SUCCESS(st)) return st;
+    if (!NT_SUCCESS(st))
+        return st;
 
     PFDO_CONTEXT fdo = GetFdoContext(device);
     fdo->Device = device;
@@ -1541,36 +1606,42 @@ static NTSTATUS EvtDriverDeviceAdd(WDFDRIVER Driver, PWDFDEVICE_INIT DeviceInit)
     KeInitializeEvent(&fdo->WakeAckEvent, NotificationEvent, FALSE);
 
     st = WdfSpinLockCreate(WDF_NO_OBJECT_ATTRIBUTES, &fdo->RingLock);
-    if (!NT_SUCCESS(st)) return st;
+    if (!NT_SUCCESS(st))
+        return st;
     st = WdfSpinLockCreate(WDF_NO_OBJECT_ATTRIBUTES, &fdo->PktLock);
-    if (!NT_SUCCESS(st)) return st;
+    if (!NT_SUCCESS(st))
+        return st;
 
     /* Separate manual queues for pending IOCTL_BTHX_READ_HCI (Event vs ACL) */
     WDF_IO_QUEUE_CONFIG rcfg;
     WDF_IO_QUEUE_CONFIG_INIT(&rcfg, WdfIoQueueDispatchManual);
     rcfg.PowerManaged = WdfFalse;
     st = WdfIoQueueCreate(device, &rcfg, WDF_NO_OBJECT_ATTRIBUTES, &fdo->ReadEventQueue);
-    if (!NT_SUCCESS(st)) return st;
+    if (!NT_SUCCESS(st))
+        return st;
     st = WdfIoQueueCreate(device, &rcfg, WDF_NO_OBJECT_ATTRIBUTES, &fdo->ReadAclQueue);
-    if (!NT_SUCCESS(st)) return st;
+    if (!NT_SUCCESS(st))
+        return st;
 
     /* Sequential passive-level queue for IOCTL_BTHX_WRITE_HCI */
     WDF_IO_QUEUE_CONFIG wcfg;
     WDF_IO_QUEUE_CONFIG_INIT(&wcfg, WdfIoQueueDispatchSequential);
     wcfg.PowerManaged = WdfFalse;
-    wcfg.EvtIoDeviceControl         = EvtWriteHci;
+    wcfg.EvtIoDeviceControl = EvtWriteHci;
     wcfg.EvtIoInternalDeviceControl = EvtWriteHci;
     WDF_OBJECT_ATTRIBUTES wattrs;
     WDF_OBJECT_ATTRIBUTES_INIT(&wattrs);
     wattrs.ExecutionLevel = WdfExecutionLevelPassive;
     st = WdfIoQueueCreate(device, &wcfg, &wattrs, &fdo->WriteQueue);
-    if (!NT_SUCCESS(st)) return st;
+    if (!NT_SUCCESS(st))
+        return st;
 
     /* Connect UART6 interrupt */
     WDF_INTERRUPT_CONFIG icfg;
     WDF_INTERRUPT_CONFIG_INIT(&icfg, EvtInterruptIsr, EvtInterruptDpc);
     st = WdfInterruptCreate(device, &icfg, WDF_NO_OBJECT_ATTRIBUTES, &fdo->Interrupt);
-    if (!NT_SUCCESS(st)) return st;
+    if (!NT_SUCCESS(st))
+        return st;
 
     /* 1ms periodic RX poll fallback timer */
     WDF_TIMER_CONFIG tcfg;
@@ -1579,7 +1650,8 @@ static NTSTATUS EvtDriverDeviceAdd(WDFDRIVER Driver, PWDFDEVICE_INIT DeviceInit)
     WDF_OBJECT_ATTRIBUTES_INIT(&tattrs);
     tattrs.ParentObject = device;
     st = WdfTimerCreate(&tcfg, &tattrs, &fdo->RxPollTimer);
-    if (!NT_SUCCESS(st)) return st;
+    if (!NT_SUCCESS(st))
+        return st;
 
     /* Work item for replying 0xFC (IBS WAKE_ACK) at PASSIVE_LEVEL */
     WDF_WORKITEM_CONFIG wicfg;
@@ -1588,7 +1660,8 @@ static NTSTATUS EvtDriverDeviceAdd(WDFDRIVER Driver, PWDFDEVICE_INIT DeviceInit)
     WDF_OBJECT_ATTRIBUTES_INIT(&wiattrs);
     wiattrs.ParentObject = device;
     st = WdfWorkItemCreate(&wicfg, &wiattrs, &fdo->IbsAckWorkItem);
-    if (!NT_SUCCESS(st)) return st;
+    if (!NT_SUCCESS(st))
+        return st;
 
     return STATUS_SUCCESS;
 }

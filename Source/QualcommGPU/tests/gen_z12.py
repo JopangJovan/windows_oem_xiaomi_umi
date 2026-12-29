@@ -1,5 +1,13 @@
-src=open('d12.c').read().split('static int g_run')[0].replace('// d12.exe / d12x64.exe [opN] [runN]: draw a D3D12 scene (clear, depth, two triangles, copy) and check every pixel. Taken from p12.c, without its hooks.','// z12.exe [runN]: shader-readable D32 depth checked through every route: draw, shader read, compute read, copy, copy of the copy, draw again after reading, upload. Direct (small draws) and tiled (many triangles).')
-open('z12.c','w').write(src+r'''
+src = (
+    open('d12.c')
+    .read()
+    .split('static int g_run')[0]
+    .replace(
+        '// d12.exe / d12x64.exe [opN] [runN]: draw a D3D12 scene (clear, depth, two triangles, copy) and check every pixel. Taken from p12.c, without its hooks.',
+        '// z12.exe [runN]: shader-readable D32 depth checked through every route: draw, shader read, compute read, copy, copy of the copy, draw again after reading, upload. Direct (small draws) and tiled (many triangles).',
+    )
+)
+open('z12.c', 'w').write(src + r'''
 #define W 2340
 #define H 1080
 #define CX 20

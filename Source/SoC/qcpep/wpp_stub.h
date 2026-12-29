@@ -1,10 +1,10 @@
 /* WPP stub: lets QualcommPEP build with clang without tracewpp.exe. Traces compile to nothing. */
 #pragma once
 #define WPP_INIT_TRACING(a, b) ((void)0)
-#define WPP_CLEANUP(a) ((void)0)
+#define WPP_CLEANUP(a)         ((void)0)
 #define WPP_CHECK_INIT
 #define WPP_LEVEL_ENABLED(flags) 0
-#define WPP_CONTROL(x) (*(const struct { unsigned char Level; } *)&g_wpp_stub_ctl)
+#define WPP_CONTROL(x)           (*(const struct { unsigned char Level; } *)&g_wpp_stub_ctl)
 static const unsigned char g_wpp_stub_ctl = 0;
 #define WPP_LEVEL_LOGGER(flags) 0
 /* UMI_PLOG: traces go to the ramoops console zone at PA 0xB0000000 (see plog.c). */

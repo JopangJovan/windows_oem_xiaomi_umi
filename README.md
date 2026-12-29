@@ -141,7 +141,7 @@ These are test-signed files. Patched files are not official Qualcomm drivers. Wh
 
 `Source/add_firmware.py` puts the firmware into the driver packages.
 
-The build scripts are published as they are and expect our build folder layout.
+`Source/build.sh` builds and signs our own driver packages (one, several or `all`). The GPU package comes from `Source/QualcommGPU/build`, the power driver from `Source/SoC/qcpep/build.sh`. All scripts expect our build folder layout (workspace at `/ws` with the WDK container). Code style: `Source/.clang-format`, Python with black (120 columns).
 
 ## Copyright, License, Disclaimers and end user license agreement
 

@@ -39,14 +39,14 @@ VOID umi_gpu_power_on(VOID)
     gmu = map(0x03D7E000u, 0x1000u);
     if (!gcc || !vote || !gpucc || !gmu)
         goto done;
-    on(gcc, 0x004u, 1u);                      /* gcc_gpu_cfg_ahb_clk: without it GPUCC does not answer */
+    on(gcc, 0x004u, 1u); /* gcc_gpu_cfg_ahb_clk: without it GPUCC does not answer */
     if (rd(gpucc, 0x1540u) & 0x80000000u)
-        goto done;                            /* already on */
-    on(vote, 0x000u, (1u << 15) | (1u << 16)); /* gcc_gpu_gpll0(_div)_clk_src */
-    on(gcc, 0x00Cu, 1u);                      /* gcc_gpu_memnoc_gfx_clk */
-    on(gcc, 0x018u, 1u);                      /* gcc_gpu_snoc_dvm_gfx_clk */
-    on(gpucc, 0x1078u, 1u);                   /* gpu_cc_ahb_clk */
-    on(gpucc, 0x109Cu, 1u);                   /* gpu_cc_cxo_clk */
+        goto done;                                /* already on */
+    on(vote, 0x000u, (1u << 15) | (1u << 16));    /* gcc_gpu_gpll0(_div)_clk_src */
+    on(gcc, 0x00Cu, 1u);                          /* gcc_gpu_memnoc_gfx_clk */
+    on(gcc, 0x018u, 1u);                          /* gcc_gpu_snoc_dvm_gfx_clk */
+    on(gpucc, 0x1078u, 1u);                       /* gpu_cc_ahb_clk */
+    on(gpucc, 0x109Cu, 1u);                       /* gpu_cc_cxo_clk */
     wr(gpucc, 0x106Cu, rd(gpucc, 0x106Cu) & ~1u); /* CX power switch on */
     for (t = 0u; t < 1000u && !(rd(gpucc, 0x1540u) & 0x80000000u); ++t)
         KeStallExecutionProcessor(10);
@@ -72,8 +72,8 @@ VOID umi_gpu_power_on(VOID)
     wr(gmu, 0x3C0u, 1u);
     wr(gmu, 0x3C4u, 1u);
     wr(gmu, 0x730u, 1u);
-    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_RESOURCE, "gpu: CX on, gdscr=%08X gmu clock=%08X",
-                rd(gpucc, 0x106Cu), rd(gpucc, 0x1098u));
+    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_RESOURCE, "gpu: CX on, gdscr=%08X gmu clock=%08X", rd(gpucc, 0x106Cu),
+                rd(gpucc, 0x1098u));
 done:
     if (gcc)
         MmUnmapIoSpace(gcc, 0x1000u);

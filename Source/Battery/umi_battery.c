@@ -4,7 +4,8 @@
  *
  * Reads PM8150B Gen4 Fuel Gauge (SPMI slave 2, 0x4000/0x4100/0x4200) and
  * manages PM8150B SMB5 Charger replug/APSD/ICL (SPMI slave 2, 0x1000/0x1300/0x1500/0x1600)
- * through Qualcomm's SPMI bus driver (qcspmi); no direct access to the SPMI registers. JEITA & voltage safety remain hardware-owned.
+ * through Qualcomm's SPMI bus driver (qcspmi); no direct access to the SPMI registers. JEITA & voltage safety remain
+ * hardware-owned.
  */
 #define INITGUID
 #include <ntddk.h>
@@ -13,47 +14,49 @@
 #include <batclass.h>
 
 /* Requests of qcspmi, the same ones qcpmic uses. Address = (sid << 16) | (periph << 8) | reg. */
-#define SPMI_TARGET_NAME    L"\\Device\\Spmi\\SUPERUSER"
-#define IOCTL_SPMI_READ     0x85B5240Cu /* in: SPMI_REQ (12 bytes); out: data */
-#define IOCTL_SPMI_WRITE    0x85B52410u /* in: SPMI_REQ (12 bytes) + data */
+#define SPMI_TARGET_NAME        L"\\Device\\Spmi\\SUPERUSER"
+#define IOCTL_SPMI_READ         0x85B5240Cu /* in: SPMI_REQ (12 bytes); out: data */
+#define IOCTL_SPMI_WRITE        0x85B52410u /* in: SPMI_REQ (12 bytes) + data */
 #define IOCTL_SPMI_WRITE_MASKED 0x85B52414u /* in: SPMI_REQ with Length 1, value, mask; out: 1 byte, REQUIRED */
+
 typedef struct _SPMI_REQ {
     ULONG Priority;
     ULONG Address;
     ULONG Length;
     UCHAR Data[4];
 } SPMI_REQ;
-#define SPMI_NO_APID        0xFFFFu
+
+#define SPMI_NO_APID 0xFFFFu
 
 /* PM8150B (SPMI Slave ID 2) PPIDs = (sid << 8) | (periph >> 8) */
-#define PPID_PM8150B_CHG    0x210u  /* 0x1000: SMB5 CHGR */
-#define PPID_PM8150B_DCDC   0x211u  /* 0x1100: SMB5 DCDC / OTG */
-#define PPID_PM8150B_USBIN  0x213u  /* 0x1300: SMB5 USBIN */
-#define PPID_PM8150B_DCIN   0x214u  /* 0x1400: SMB5 DCIN (on the Mi 10: "wireless power present") */
-#define PPID_PM8150B_TYPEC  0x215u  /* 0x1500: SMB5 TYPEC */
-#define PPID_PM8150B_MISC   0x216u  /* 0x1600: SMB5 MISC (WDOG/AICL) */
-#define PPID_PM8150B_PDPHY  0x217u  /* 0x1700: SMB5 USB_PDPHY */
-#define PPID_PM8150B_GPIO12 0x2CBu  /* 0xCB00: PM8150B GPIO12 (umi ext_5v_boost / otg_vbus_boost) */
-#define PPID_PM8150B_FG_SOC 0x240u  /* 0x4000: FG SOC */
-#define PPID_PM8150B_FG_BAT 0x241u  /* 0x4100: FG BATT_INFO */
-#define PPID_PM8150B_FG_ADC 0x242u  /* 0x4200: FG RR_ADC */
+#define PPID_PM8150B_CHG    0x210u /* 0x1000: SMB5 CHGR */
+#define PPID_PM8150B_DCDC   0x211u /* 0x1100: SMB5 DCDC / OTG */
+#define PPID_PM8150B_USBIN  0x213u /* 0x1300: SMB5 USBIN */
+#define PPID_PM8150B_DCIN   0x214u /* 0x1400: SMB5 DCIN (on the Mi 10: "wireless power present") */
+#define PPID_PM8150B_TYPEC  0x215u /* 0x1500: SMB5 TYPEC */
+#define PPID_PM8150B_MISC   0x216u /* 0x1600: SMB5 MISC (WDOG/AICL) */
+#define PPID_PM8150B_PDPHY  0x217u /* 0x1700: SMB5 USB_PDPHY */
+#define PPID_PM8150B_GPIO12 0x2CBu /* 0xCB00: PM8150B GPIO12 (umi ext_5v_boost / otg_vbus_boost) */
+#define PPID_PM8150B_FG_SOC 0x240u /* 0x4000: FG SOC */
+#define PPID_PM8150B_FG_BAT 0x241u /* 0x4100: FG BATT_INFO */
+#define PPID_PM8150B_FG_ADC 0x242u /* 0x4200: FG RR_ADC */
 
 /* FG register offsets */
-#define REG_FG_MONOTONIC_SOC    0x09u /* 2 bytes */
-#define REG_FG_BATT_VOLTAGE     0xA0u /* 2 bytes, 122.070 uV/LSB */
-#define REG_FG_BATT_CURRENT     0xA2u /* 2 bytes signed, 488.281 uA/LSB */
-#define REG_FG_ADC_BATT_TEMP    0x88u /* 2 bytes */
+#define REG_FG_MONOTONIC_SOC 0x09u /* 2 bytes */
+#define REG_FG_BATT_VOLTAGE  0xA0u /* 2 bytes, 122.070 uV/LSB */
+#define REG_FG_BATT_CURRENT  0xA2u /* 2 bytes signed, 488.281 uA/LSB */
+#define REG_FG_ADC_BATT_TEMP 0x88u /* 2 bytes */
 
 /* SMB5 CHGR (0x1000) offsets */
-#define REG_CHG_STATUS_1        0x06u /* bits[2:0] charger_status */
-#define REG_CHG_STATUS_2        0x07u /* bit 5 = VBATT_GTET_INHIBIT */
-#define REG_CHG_ENABLE_CMD      0x42u /* bit 0 = CHARGING_ENABLE_CMD_BIT */
+#define REG_CHG_STATUS_1   0x06u /* bits[2:0] charger_status */
+#define REG_CHG_STATUS_2   0x07u /* bit 5 = VBATT_GTET_INHIBIT */
+#define REG_CHG_ENABLE_CMD 0x42u /* bit 0 = CHARGING_ENABLE_CMD_BIT */
 
 /* SMB5 DCDC / OTG (0x1100) offsets */
-#define REG_DCDC_POWER_PATH     0x0Bu /* POWER_PATH_STATUS */
-#define REG_DCDC_CMD_OTG        0x40u /* bit 0 = OTG_EN */
-#define REG_DCDC_OTG_ILIM_CFG   0x52u /* bits[2:0]: 0=500mA, 1=1000mA, 2=1500mA */
-#define REG_DCDC_OTG_CFG        0x53u /* bit 1 = OTG_EN_SRC_CFG_BIT (0=SW CMD_OTG, 1=HW) */
+#define REG_DCDC_POWER_PATH   0x0Bu /* POWER_PATH_STATUS */
+#define REG_DCDC_CMD_OTG      0x40u /* bit 0 = OTG_EN */
+#define REG_DCDC_OTG_ILIM_CFG 0x52u /* bits[2:0]: 0=500mA, 1=1000mA, 2=1500mA */
+#define REG_DCDC_OTG_CFG      0x53u /* bit 1 = OTG_EN_SRC_CFG_BIT (0=SW CMD_OTG, 1=HW) */
 
 /* SMB5 USBIN (0x1300) offsets */
 #define REG_USBIN_APSD_STATUS   0x07u /* bit 0 = APSD_DTC_STATUS_DONE */
@@ -71,19 +74,19 @@ typedef struct _SPMI_REQ {
 #define REG_USBIN_AICL_OPT      0x80u /* bits 7,4,3,2 */
 
 /* SMB5 DCIN (0x1400) offsets */
-#define REG_DCIN_INT_RT_STS     0x10u /* bit 6 = DCIN_PON: the wireless receiver delivers power */
+#define REG_DCIN_INT_RT_STS 0x10u /* bit 6 = DCIN_PON: the wireless receiver delivers power */
 
 /* SMB5 TYPEC (0x1500) offsets */
-#define REG_TYPEC_SNK_STATUS    0x06u /* TYPE_C_SNK_STATUS */
-#define REG_TYPEC_SRC_STATUS    0x08u /* TYPE_C_SRC_STATUS (bit3=SRC_RD_OPEN, bit2=SRC_RD_RA_VCONN) */
-#define REG_TYPEC_MISC_STATUS   0x0Bu /* bit6=SNK_SRC_MODE (1=SRC), bit1=CC_ORIENTATION, bit0=CC_ATTACHED */
-#define REG_TYPEC_MODE_CFG      0x44u /* bit 4=EN_TRY_SNK, bit 2=EN_SRC_ONLY, bit 1=EN_SNK_ONLY, bit 0=DISABLE */
-#define REG_TYPEC_VCONN_CTRL    0x46u /* bit2=ORIENTATION, bit1=EN_VALUE, bit0=EN_SRC (SW) */
+#define REG_TYPEC_SNK_STATUS  0x06u /* TYPE_C_SNK_STATUS */
+#define REG_TYPEC_SRC_STATUS  0x08u /* TYPE_C_SRC_STATUS (bit3=SRC_RD_OPEN, bit2=SRC_RD_RA_VCONN) */
+#define REG_TYPEC_MISC_STATUS 0x0Bu /* bit6=SNK_SRC_MODE (1=SRC), bit1=CC_ORIENTATION, bit0=CC_ATTACHED */
+#define REG_TYPEC_MODE_CFG    0x44u /* bit 4=EN_TRY_SNK, bit 2=EN_SRC_ONLY, bit 1=EN_SNK_ONLY, bit 0=DISABLE */
+#define REG_TYPEC_VCONN_CTRL  0x46u /* bit2=ORIENTATION, bit1=EN_VALUE, bit0=EN_SRC (SW) */
 
 /* SMB5 MISC (0x1600) offsets */
-#define REG_MISC_WD_CFG         0x51u /* bits 7,6,1 */
-#define REG_MISC_SNARL_WD_CFG   0x53u /* 0 = disable */
-#define REG_MISC_AICL_RERUN     0x61u /* bits[1:0] */
+#define REG_MISC_WD_CFG       0x51u /* bits 7,6,1 */
+#define REG_MISC_SNARL_WD_CFG 0x53u /* 0 = disable */
+#define REG_MISC_AICL_RERUN   0x61u /* bits[1:0] */
 
 /* PM8150B USB_PDPHY (0x1700) offsets */
 #define REG_PDPHY_INT_RT_STS      0x10u
@@ -102,84 +105,84 @@ typedef struct _SPMI_REQ {
 #define REG_PDPHY_TX_BUFFER_DATA  0x62u /* up to 28 bytes */
 #define REG_PDPHY_RX_BUFFER       0x80u /* up to 30 bytes */
 
-#define PDPHY_IRQ_SIG_RX          (1u << 1)
-#define PDPHY_IRQ_MSG_TX          (1u << 2)
-#define PDPHY_IRQ_MSG_RX          (1u << 3)
-#define PDPHY_IRQ_MSG_TX_FAIL     (1u << 4)
-#define PDPHY_IRQ_MSG_TX_DISCARD  (1u << 5)
+#define PDPHY_IRQ_SIG_RX         (1u << 1)
+#define PDPHY_IRQ_MSG_TX         (1u << 2)
+#define PDPHY_IRQ_MSG_RX         (1u << 3)
+#define PDPHY_IRQ_MSG_TX_FAIL    (1u << 4)
+#define PDPHY_IRQ_MSG_TX_DISCARD (1u << 5)
 
 /* Xiaomi Mi 10 (BM4N) battery design specs */
-#define UMI_DESIGN_MWH          18300u
-#define UMI_ALERT_CRIT_MWH      915u   /* 5% */
-#define UMI_ALERT_LOW_MWH       1830u  /* 10% */
-#define UMI_POLL_MS             1000u
+#define UMI_DESIGN_MWH     18300u
+#define UMI_ALERT_CRIT_MWH 915u  /* 5% */
+#define UMI_ALERT_LOW_MWH  1830u /* 10% */
+#define UMI_POLL_MS        1000u
 
 typedef struct _UMI_BATT_SAMPLE {
     BOOLEAN Valid;
-    ULONG   SocPercent;
-    ULONG   VoltageMv;
-    LONG    CurrentMa;
-    LONG    RateMw;
-    ULONG   TempTenthK;
-    ULONG   PowerState;
-    ULONG   CapacityMwh;
+    ULONG SocPercent;
+    ULONG VoltageMv;
+    LONG CurrentMa;
+    LONG RateMw;
+    ULONG TempTenthK;
+    ULONG PowerState;
+    ULONG CapacityMwh;
     BOOLEAN UsbOnline;
-    UCHAR   ChgStat1;
-    UCHAR   ChgStat2;
-    UCHAR   CapRaw0;
-    UCHAR   CapRaw1;
-    USHORT  RawTemp;
+    UCHAR ChgStat1;
+    UCHAR ChgStat2;
+    UCHAR CapRaw0;
+    UCHAR CapRaw1;
+    USHORT RawTemp;
     ULONGLONG Timestamp100ns;
 } UMI_BATT_SAMPLE;
 
 typedef struct _BATT_CTX {
-    WDFDEVICE       Device;
-    WDFTIMER        Timer;
-    PVOID           ClassData;
-    volatile LONG   Running;
+    WDFDEVICE Device;
+    WDFTIMER Timer;
+    PVOID ClassData;
+    volatile LONG Running;
 
-    PVOID           SystemRequired;
-    USHORT          WrChg;
-    USHORT          WrDcdc;
-    USHORT          WrUsbin;
-    USHORT          WrTypec;
-    USHORT          WrMisc;
-    USHORT          WrPdphy;
-    USHORT          WrGpio12;
+    PVOID SystemRequired;
+    USHORT WrChg;
+    USHORT WrDcdc;
+    USHORT WrUsbin;
+    USHORT WrTypec;
+    USHORT WrMisc;
+    USHORT WrPdphy;
+    USHORT WrGpio12;
 
-    USHORT          ApidFgSoc;
-    USHORT          ApidFgBat;
-    USHORT          ApidFgAdc;
-    USHORT          ApidChg;
-    USHORT          ApidDcdc;
-    USHORT          ApidUsbin;
-    USHORT          ApidTypec;
-    USHORT          ApidMisc;
-    USHORT          ApidPdphy;
-    USHORT          ApidGpio12;
+    USHORT ApidFgSoc;
+    USHORT ApidFgBat;
+    USHORT ApidFgAdc;
+    USHORT ApidChg;
+    USHORT ApidDcdc;
+    USHORT ApidUsbin;
+    USHORT ApidTypec;
+    USHORT ApidMisc;
+    USHORT ApidPdphy;
+    USHORT ApidGpio12;
 
-    KMUTEX          Lock;
+    KMUTEX Lock;
     UMI_BATT_SAMPLE Sample;
-    BOOLEAN         PrevUsbOnline;
-    BOOLEAN         PrevOtgOn;
-    BOOLEAN         ApsdConfigured;
-    BOOLEAN         PdAttempted;
-    BOOLEAN         PdActive;
-    UCHAR           PdTries;
-    UCHAR           ApsdTries;      /* detection runs started for this plug-in */
-    UCHAR           ApsdWait;       /* polls left until the running detection is started again */
-    UCHAR           WlsStep;        /* wireless: 0 = off, else input current / 50 mA */
-    BOOLEAN         WlsDone;
-    UCHAR           WlsBad;
-    UCHAR           LastPort[3];
-    ULONG           PlugTicks;
-    ULONG           PdVoltageMv;
-    ULONG           PdCurrentMa;
-    UCHAR           PdMsgId;
+    BOOLEAN PrevUsbOnline;
+    BOOLEAN PrevOtgOn;
+    BOOLEAN ApsdConfigured;
+    BOOLEAN PdAttempted;
+    BOOLEAN PdActive;
+    UCHAR PdTries;
+    UCHAR ApsdTries; /* detection runs started for this plug-in */
+    UCHAR ApsdWait;  /* polls left until the running detection is started again */
+    UCHAR WlsStep;   /* wireless: 0 = off, else input current / 50 mA */
+    BOOLEAN WlsDone;
+    UCHAR WlsBad;
+    UCHAR LastPort[3];
+    ULONG PlugTicks;
+    ULONG PdVoltageMv;
+    ULONG PdCurrentMa;
+    UCHAR PdMsgId;
 
-    BOOLEAN         NotifyEnabled;
-    BATTERY_NOTIFY  Notify;
-    ULONG           Ticks;
+    BOOLEAN NotifyEnabled;
+    BATTERY_NOTIFY Notify;
+    ULONG Ticks;
 } BATT_CTX, *PBATT_CTX;
 
 WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(BATT_CTX, GetBattCtx);
@@ -197,10 +200,9 @@ static void BattLogInit(void)
     InitializeObjectAttributes(&oa, &path, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
     HANDLE fh = NULL;
     IO_STATUS_BLOCK iosb;
-    if (NT_SUCCESS(ZwCreateFile(&fh, GENERIC_WRITE | SYNCHRONIZE, &oa, &iosb, NULL,
-                                FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ | FILE_SHARE_WRITE,
-                                FILE_OVERWRITE_IF, FILE_SYNCHRONOUS_IO_NONALERT | FILE_WRITE_THROUGH,
-                                NULL, 0))) {
+    if (NT_SUCCESS(ZwCreateFile(&fh, GENERIC_WRITE | SYNCHRONIZE, &oa, &iosb, NULL, FILE_ATTRIBUTE_NORMAL,
+                                FILE_SHARE_READ | FILE_SHARE_WRITE, FILE_OVERWRITE_IF,
+                                FILE_SYNCHRONOUS_IO_NONALERT | FILE_WRITE_THROUGH, NULL, 0))) {
         ZwClose(fh);
         g_log_ready = TRUE;
     }
@@ -213,11 +215,13 @@ static void BattLog(const char *fmt, ...)
     va_start(ap, fmt);
     NTSTATUS st = RtlStringCbVPrintfA(buf, sizeof(buf), fmt, ap);
     va_end(ap);
-    if (!NT_SUCCESS(st)) return;
+    if (!NT_SUCCESS(st))
+        return;
     DbgPrintEx(DPFLTR_IHVDRIVER_ID, DPFLTR_ERROR_LEVEL, "%s", buf);
     if (g_log_ready && KeGetCurrentIrql() == PASSIVE_LEVEL) {
         SIZE_T len = 0;
-        while (buf[len] && len < sizeof(buf)) len++;
+        while (buf[len] && len < sizeof(buf))
+            len++;
         KeWaitForSingleObject(&g_log_lock, Executive, KernelMode, FALSE, NULL);
         UNICODE_STRING path;
         RtlInitUnicodeString(&path, L"\\SystemRoot\\Temp\\umi-battery.log");
@@ -225,10 +229,9 @@ static void BattLog(const char *fmt, ...)
         InitializeObjectAttributes(&oa, &path, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
         HANDLE fh = NULL;
         IO_STATUS_BLOCK iosb;
-        if (NT_SUCCESS(ZwCreateFile(&fh, FILE_APPEND_DATA | SYNCHRONIZE, &oa, &iosb, NULL,
-                                    FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ | FILE_SHARE_WRITE,
-                                    FILE_OPEN_IF, FILE_SYNCHRONOUS_IO_NONALERT | FILE_WRITE_THROUGH,
-                                    NULL, 0))) {
+        if (NT_SUCCESS(ZwCreateFile(&fh, FILE_APPEND_DATA | SYNCHRONIZE, &oa, &iosb, NULL, FILE_ATTRIBUTE_NORMAL,
+                                    FILE_SHARE_READ | FILE_SHARE_WRITE, FILE_OPEN_IF,
+                                    FILE_SYNCHRONOUS_IO_NONALERT | FILE_WRITE_THROUGH, NULL, 0))) {
             ZwWriteFile(fh, NULL, NULL, NULL, &iosb, buf, (ULONG)len, NULL, NULL);
             ZwClose(fh);
         }
@@ -242,34 +245,43 @@ static WDFIOTARGET g_Spmi;
 
 static NTSTATUS SpmiSend(ULONG code, SPMI_REQ *req, ULONG req_len, UCHAR *out, ULONG out_len)
 {
-    if (!g_Spmi) return STATUS_DEVICE_NOT_READY;
+    if (!g_Spmi)
+        return STATUS_DEVICE_NOT_READY;
     WDF_MEMORY_DESCRIPTOR in_md, out_md;
     WDF_REQUEST_SEND_OPTIONS opt;
     ULONG_PTR done = 0;
     WDF_MEMORY_DESCRIPTOR_INIT_BUFFER(&in_md, req, req_len);
-    if (out) WDF_MEMORY_DESCRIPTOR_INIT_BUFFER(&out_md, out, out_len);
+    if (out)
+        WDF_MEMORY_DESCRIPTOR_INIT_BUFFER(&out_md, out, out_len);
     WDF_REQUEST_SEND_OPTIONS_INIT(&opt, WDF_REQUEST_SEND_OPTION_TIMEOUT);
     WDF_REQUEST_SEND_OPTIONS_SET_TIMEOUT(&opt, WDF_REL_TIMEOUT_IN_MS(500));
     NTSTATUS st = STATUS_IO_DEVICE_ERROR;
     for (int tries = 0; tries < 3; tries++) { /* the arbiter can drop a transaction when the bus is busy */
         st = WdfIoTargetSendIoctlSynchronously(g_Spmi, NULL, code, &in_md, out ? &out_md : NULL, &opt, &done);
-        if (NT_SUCCESS(st) && out && done != out_len) st = STATUS_IO_DEVICE_ERROR;
-        if (st != STATUS_UNSUCCESSFUL) break;
+        if (NT_SUCCESS(st) && out && done != out_len)
+            st = STATUS_IO_DEVICE_ERROR;
+        if (st != STATUS_UNSUCCESSFUL)
+            break;
     }
     return st;
 }
 
-static __inline ULONG SpmiAddress(USHORT ppid, UCHAR reg) { return ((ULONG)ppid << 8) | reg; }
+static __inline ULONG SpmiAddress(USHORT ppid, UCHAR reg)
+{
+    return ((ULONG)ppid << 8) | reg;
+}
 
 /* 1..4 bytes in one bus transaction */
 static NTSTATUS SpmiReadBurst(PBATT_CTX c, USHORT ppid, UCHAR reg, UCHAR *out, ULONG count)
 {
     UNREFERENCED_PARAMETER(c);
-    if (ppid == SPMI_NO_APID || count == 0 || count > 4) return STATUS_DEVICE_NOT_READY;
+    if (ppid == SPMI_NO_APID || count == 0 || count > 4)
+        return STATUS_DEVICE_NOT_READY;
     UCHAR data[4] = {0, 0, 0, 0};
-    SPMI_REQ req = { 0, SpmiAddress(ppid, reg), count, {0, 0, 0, 0} };
+    SPMI_REQ req = {0, SpmiAddress(ppid, reg), count, {0, 0, 0, 0}};
     NTSTATUS st = SpmiSend(IOCTL_SPMI_READ, &req, FIELD_OFFSET(SPMI_REQ, Data), data, count);
-    if (NT_SUCCESS(st)) RtlCopyMemory(out, data, count);
+    if (NT_SUCCESS(st))
+        RtlCopyMemory(out, data, count);
     return st;
 }
 
@@ -284,7 +296,8 @@ static NTSTATUS SpmiReadBytes(PBATT_CTX c, USHORT ppid, UCHAR reg, UCHAR *out, U
     while (off < len) {
         ULONG chunk = (len - off > 4u) ? 4u : (len - off);
         NTSTATUS st = SpmiReadBurst(c, ppid, (UCHAR)(reg + off), out + off, chunk);
-        if (!NT_SUCCESS(st)) return st;
+        if (!NT_SUCCESS(st))
+            return st;
         off += chunk;
     }
     return STATUS_SUCCESS;
@@ -292,20 +305,25 @@ static NTSTATUS SpmiReadBytes(PBATT_CTX c, USHORT ppid, UCHAR reg, UCHAR *out, U
 
 static NTSTATUS SpmiWriteByte(USHORT ppid, UCHAR reg, UCHAR val)
 {
-    if (!ppid) return STATUS_DEVICE_NOT_READY;
-    SPMI_REQ req = { 0, SpmiAddress(ppid, reg), 1, {val, 0, 0, 0} };
+    if (!ppid)
+        return STATUS_DEVICE_NOT_READY;
+    SPMI_REQ req = {0, SpmiAddress(ppid, reg), 1, {val, 0, 0, 0}};
     return SpmiSend(IOCTL_SPMI_WRITE, &req, FIELD_OFFSET(SPMI_REQ, Data) + 1, NULL, 0);
 }
 
 static NTSTATUS SpmiUpdateBits(PBATT_CTX c, USHORT ppid, USHORT wr, UCHAR reg, UCHAR mask, UCHAR val)
 {
     UCHAR cur = 0;
-    if (!wr) return STATUS_DEVICE_NOT_READY;
+    if (!wr)
+        return STATUS_DEVICE_NOT_READY;
     NTSTATUS st = SpmiReadByte(c, ppid, reg, &cur);
-    if (!NT_SUCCESS(st)) return st;
-    if ((UCHAR)((cur & ~mask) | (val & mask)) == cur) return STATUS_SUCCESS;
-    SPMI_REQ req = { 0, SpmiAddress(wr, reg), 1, {(UCHAR)(val & mask), mask, 0, 0} };
-    /* qcspmi returns the written byte and does not check for a missing buffer: without one it writes to address 0 (bugcheck 0xD1). */
+    if (!NT_SUCCESS(st))
+        return st;
+    if ((UCHAR)((cur & ~mask) | (val & mask)) == cur)
+        return STATUS_SUCCESS;
+    SPMI_REQ req = {0, SpmiAddress(wr, reg), 1, {(UCHAR)(val & mask), mask, 0, 0}};
+    /* qcspmi returns the written byte and does not check for a missing buffer: without one it writes to address 0
+     * (bugcheck 0xD1). */
     return SpmiSend(IOCTL_SPMI_WRITE_MASKED, &req, FIELD_OFFSET(SPMI_REQ, Data) + 2, &cur, 1);
 }
 
@@ -313,7 +331,8 @@ static void SpmiClose(void)
 {
     WDFIOTARGET t = g_Spmi;
     g_Spmi = NULL;
-    if (t) WdfObjectDelete(t);
+    if (t)
+        WdfObjectDelete(t);
 }
 
 static NTSTATUS SpmiOpen(PBATT_CTX c)
@@ -325,12 +344,16 @@ static NTSTATUS SpmiOpen(PBATT_CTX c)
     WDF_OBJECT_ATTRIBUTES_INIT(&a);
     a.ParentObject = c->Device;
     NTSTATUS st = WdfIoTargetCreate(c->Device, &a, &t);
-    if (!NT_SUCCESS(st)) return st;
+    if (!NT_SUCCESS(st))
+        return st;
     RtlInitUnicodeString(&name, SPMI_TARGET_NAME);
     WDF_IO_TARGET_OPEN_PARAMS_INIT_OPEN_BY_NAME(&p, &name, FILE_GENERIC_READ | FILE_GENERIC_WRITE);
     p.ShareAccess = FILE_SHARE_READ | FILE_SHARE_WRITE;
     st = WdfIoTargetOpen(t, &p);
-    if (!NT_SUCCESS(st)) { WdfObjectDelete(t); return st; }
+    if (!NT_SUCCESS(st)) {
+        WdfObjectDelete(t);
+        return st;
+    }
     g_Spmi = t;
     return STATUS_SUCCESS;
 }
@@ -339,22 +362,25 @@ static NTSTATUS SpmiOpen(PBATT_CTX c)
 static void Smb5InitHw(PBATT_CTX c)
 {
     if (c->WrDcdc) {
-        SpmiUpdateBits(c, c->ApidDcdc, c->WrDcdc, REG_DCDC_OTG_ILIM_CFG, 0x07, 0x02);   /* 1500mA OTG VBUS limit */
-        SpmiUpdateBits(c, c->ApidDcdc, c->WrDcdc, REG_DCDC_OTG_CFG, 0x02, 0x00);         /* SW CMD_OTG control (matches Linux qcom_usb_vbus) */
-        SpmiUpdateBits(c, c->ApidDcdc, c->WrDcdc, REG_DCDC_CMD_OTG, 0x01, 0x00);         /* start with OTG off until Rd detected */
+        SpmiUpdateBits(c, c->ApidDcdc, c->WrDcdc, REG_DCDC_OTG_ILIM_CFG, 0x07, 0x02); /* 1500mA OTG VBUS limit */
+        SpmiUpdateBits(c, c->ApidDcdc, c->WrDcdc, REG_DCDC_OTG_CFG, 0x02,
+                       0x00); /* SW CMD_OTG control (matches Linux qcom_usb_vbus) */
+        SpmiUpdateBits(c, c->ApidDcdc, c->WrDcdc, REG_DCDC_CMD_OTG, 0x01,
+                       0x00); /* start with OTG off until Rd detected */
     }
     if (c->WrUsbin) {
-        SpmiUpdateBits(c, c->ApidUsbin, c->WrUsbin, REG_USBIN_CMD_IL, 0x01, 0x00);       /* clear USBIN_SUSPEND */
-        SpmiUpdateBits(c, c->ApidUsbin, c->WrUsbin, REG_USBIN_TYPEC_CFG, 0x80, 0x00);    /* clear BC1P2_START_ON_CC */
-        SpmiUpdateBits(c, c->ApidUsbin, c->WrUsbin, REG_USBIN_OPT1_CFG, 0x08, 0x08);     /* BC1P2_SRC_DETECT */
-        SpmiUpdateBits(c, c->ApidUsbin, c->WrUsbin, REG_USBIN_ICL_OPT, 0x01, 0x01);      /* USBIN_MODE_CHG */
-        SpmiUpdateBits(c, c->ApidUsbin, c->WrUsbin, REG_USBIN_CMD_ICL_OVR, 0x01, 0x00);  /* clear ICL_OVERRIDE */
-        SpmiUpdateBits(c, c->ApidUsbin, c->WrUsbin, REG_USBIN_LOAD_CFG, 0x10, 0x00);     /* clear ICL_OVR_AFTER_APSD */
-        SpmiUpdateBits(c, c->ApidUsbin, c->WrUsbin, REG_USBIN_AICL_OPT, 0x9C, 0x1C);     /* AICL_EN + periodic, no suspend on collapse (Mi 10 device tree) */
+        SpmiUpdateBits(c, c->ApidUsbin, c->WrUsbin, REG_USBIN_CMD_IL, 0x01, 0x00);      /* clear USBIN_SUSPEND */
+        SpmiUpdateBits(c, c->ApidUsbin, c->WrUsbin, REG_USBIN_TYPEC_CFG, 0x80, 0x00);   /* clear BC1P2_START_ON_CC */
+        SpmiUpdateBits(c, c->ApidUsbin, c->WrUsbin, REG_USBIN_OPT1_CFG, 0x08, 0x08);    /* BC1P2_SRC_DETECT */
+        SpmiUpdateBits(c, c->ApidUsbin, c->WrUsbin, REG_USBIN_ICL_OPT, 0x01, 0x01);     /* USBIN_MODE_CHG */
+        SpmiUpdateBits(c, c->ApidUsbin, c->WrUsbin, REG_USBIN_CMD_ICL_OVR, 0x01, 0x00); /* clear ICL_OVERRIDE */
+        SpmiUpdateBits(c, c->ApidUsbin, c->WrUsbin, REG_USBIN_LOAD_CFG, 0x10, 0x00);    /* clear ICL_OVR_AFTER_APSD */
+        SpmiUpdateBits(c, c->ApidUsbin, c->WrUsbin, REG_USBIN_AICL_OPT, 0x9C,
+                       0x1C); /* AICL_EN + periodic, no suspend on collapse (Mi 10 device tree) */
     }
     if (c->WrMisc) {
         SpmiUpdateBits(c, c->ApidMisc, c->WrMisc, REG_MISC_AICL_RERUN, 0x03, 0x00);
-        SpmiWriteByte(c->WrMisc, REG_MISC_SNARL_WD_CFG, 0x00);                           /* disable wdog */
+        SpmiWriteByte(c->WrMisc, REG_MISC_SNARL_WD_CFG, 0x00); /* disable wdog */
         SpmiUpdateBits(c, c->ApidMisc, c->WrMisc, REG_MISC_WD_CFG, 0xC2, 0x00);
     }
     if (c->WrTypec) {
@@ -362,21 +388,21 @@ static void Smb5InitHw(PBATT_CTX c)
         SpmiUpdateBits(c, c->ApidTypec, c->WrTypec, REG_TYPEC_MODE_CFG, 0x1F, 0x10);
     }
     if (c->WrChg) {
-        SpmiUpdateBits(c, c->ApidChg, c->WrChg, REG_CHG_ENABLE_CMD, 0x01, 0x01);         /* CHARGING_ENABLE */
+        SpmiUpdateBits(c, c->ApidChg, c->WrChg, REG_CHG_ENABLE_CMD, 0x01, 0x01); /* CHARGING_ENABLE */
     }
     UCHAR tc_snk = 0, tc_mode = 0, ppath = 0, usbin_il = 0;
     SpmiReadByte(c, c->ApidTypec, REG_TYPEC_SNK_STATUS, &tc_snk);
     SpmiReadByte(c, c->ApidTypec, REG_TYPEC_MODE_CFG, &tc_mode);
     SpmiReadByte(c, c->ApidDcdc, REG_DCDC_POWER_PATH, &ppath);
     SpmiReadByte(c, c->ApidUsbin, REG_USBIN_CMD_IL, &usbin_il);
-    BattLog("smb5: init done tc_mode=0x%02x tc_snk=0x%02x ppath=0x%02x il=0x%02x\n",
-            tc_mode, tc_snk, ppath, usbin_il);
+    BattLog("smb5: init done tc_mode=0x%02x tc_snk=0x%02x ppath=0x%02x il=0x%02x\n", tc_mode, tc_snk, ppath, usbin_il);
 }
 
 /* Called when USB is plugged in to ensure APSD + ICL are configured after replug */
 static void Smb5ConfigurePluggedInLocked(PBATT_CTX c)
 {
-    if (!c->WrUsbin) return;
+    if (!c->WrUsbin)
+        return;
     /* Always ensure USBIN is not suspended and charging is enabled */
     SpmiUpdateBits(c, c->ApidUsbin, c->WrUsbin, REG_USBIN_CMD_IL, 0x01, 0x00);
     if (c->WrChg)
@@ -387,7 +413,10 @@ static void Smb5ConfigurePluggedInLocked(PBATT_CTX c)
         return;
     if (!(apsd_st & 0x01u)) {
         /* Not done yet. A new run stops the one in progress, so give each run five polls, and stop after three runs. */
-        if (c->ApsdWait) { c->ApsdWait--; return; }
+        if (c->ApsdWait) {
+            c->ApsdWait--;
+            return;
+        }
         if (c->ApsdTries < 3u) {
             c->ApsdTries++;
             c->ApsdWait = 4;
@@ -396,38 +425,42 @@ static void Smb5ConfigurePluggedInLocked(PBATT_CTX c)
             return;
         }
         /* No result: use the current the charger or cable announces on the CC pin (Rp) */
-        UCHAR snk = 0, raw = 10;                                 /* 500 mA */
+        UCHAR snk = 0, raw = 10; /* 500 mA */
         SpmiReadByte(c, c->ApidTypec, REG_TYPEC_SNK_STATUS, &snk);
-        if (snk & 0x02u) raw = 60;                               /* Rp 3.0 A */
-        else if (snk & 0x04u) raw = 30;                          /* Rp 1.5 A */
+        if (snk & 0x02u)
+            raw = 60; /* Rp 3.0 A */
+        else if (snk & 0x04u)
+            raw = 30; /* Rp 1.5 A */
         if (!c->PdActive)
             SpmiWriteByte(c->WrUsbin, REG_USBIN_ICL_CFG, raw);
         c->ApsdConfigured = TRUE;
-        BattLog("smb5: no apsd result, CC says 0x%02x -> ICL=%umA (pd=%u)\n", snk, (ULONG)raw * 50u, c->PdActive ? 1u : 0u);
+        BattLog("smb5: no apsd result, CC says 0x%02x -> ICL=%umA (pd=%u)\n", snk, (ULONG)raw * 50u,
+                c->PdActive ? 1u : 0u);
         return;
     }
     if (!NT_SUCCESS(SpmiReadByte(c, c->ApidUsbin, REG_USBIN_APSD_RESULT, &apsd_res)))
         return;
 
     UCHAR r = apsd_res & 0x7Fu;
-    UCHAR icl_raw = 10; /* 500 mA default (SDP) */
-    if (r & (0x40u | 0x20u | 0x10u | 0x08u | 0x02u))      /* QC3/QC2/FLOAT/DCP/OCP */
-        icl_raw = 60; /* 3000 mA (AICL will safely throttle to adapter limit) */
-    else if (r & 0x04u)                                    /* CDP */
-        icl_raw = 30; /* 1500 mA */
+    UCHAR icl_raw = 10;                              /* 500 mA default (SDP) */
+    if (r & (0x40u | 0x20u | 0x10u | 0x08u | 0x02u)) /* QC3/QC2/FLOAT/DCP/OCP */
+        icl_raw = 60;                                /* 3000 mA (AICL will safely throttle to adapter limit) */
+    else if (r & 0x04u)                              /* CDP */
+        icl_raw = 30;                                /* 1500 mA */
 
     SpmiWriteByte(c->WrUsbin, REG_USBIN_ADAPTER_ALLOW, 0x03); /* Allow 5V or 9V */
     if (!c->PdActive)
         SpmiWriteByte(c->WrUsbin, REG_USBIN_ICL_CFG, icl_raw);
     c->ApsdConfigured = TRUE;
-    BattLog("smb5: apsd=0x%02x res=0x%02x -> set ICL=%umA (pd=%u)\n",
-            apsd_st, apsd_res, (ULONG)icl_raw * 50u, c->PdActive ? 1u : 0u);
+    BattLog("smb5: apsd=0x%02x res=0x%02x -> set ICL=%umA (pd=%u)\n", apsd_st, apsd_res, (ULONG)icl_raw * 50u,
+            c->PdActive ? 1u : 0u);
 }
 
 /* ---- Charger input, measured by the PM8150B's ADC (peripheral 0x3100, Linux qcom-spmi-adc5.c) ---- */
-#define PPID_PM8150B_VADC   0x231u
-#define ADC_CH_USB_IN_I     0x07u   /* 0.2 V per A */
-#define ADC_CH_MID_CHG      0x1Eu   /* input voltage behind the input switch, divided by 6 (Android uses it for the PM8150B) */
+#define PPID_PM8150B_VADC 0x231u
+#define ADC_CH_USB_IN_I   0x07u /* 0.2 V per A */
+#define ADC_CH_MID_CHG    0x1Eu /* input voltage behind the input switch, divided by 6 (Android uses it for the PM8150B) \
+                                 */
 
 static void PdSleepMs(ULONG ms);
 
@@ -435,20 +468,25 @@ static BOOLEAN AdcReadUv(PBATT_CTX c, UCHAR ch, ULONG *uv)
 {
     const USHORT a = PPID_PM8150B_VADC;
     UCHAR st = 0, d[2] = {0, 0};
-    if (!NT_SUCCESS(SpmiWriteByte(a, 0x42, 0x28))) return FALSE;  /* absolute calibration, decimation 840 */
-    SpmiWriteByte(a, 0x43, 0x84);                                 /* average of 16 */
+    if (!NT_SUCCESS(SpmiWriteByte(a, 0x42, 0x28)))
+        return FALSE;             /* absolute calibration, decimation 840 */
+    SpmiWriteByte(a, 0x43, 0x84); /* average of 16 */
     SpmiWriteByte(a, 0x44, ch);
-    SpmiWriteByte(a, 0x45, 0x02);                                 /* settle 200 us */
-    SpmiWriteByte(a, 0x46, 0x80);                                 /* on */
-    SpmiWriteByte(a, 0x47, 0x80);                                 /* convert */
+    SpmiWriteByte(a, 0x45, 0x02); /* settle 200 us */
+    SpmiWriteByte(a, 0x46, 0x80); /* on */
+    SpmiWriteByte(a, 0x47, 0x80); /* convert */
     for (ULONG t = 0; t < 40u; t++) {
         PdSleepMs(2);
-        if (!NT_SUCCESS(SpmiReadByte(c, a, 0x08, &st))) return FALSE;
+        if (!NT_SUCCESS(SpmiReadByte(c, a, 0x08, &st)))
+            return FALSE;
         if ((st & 3u) == 1u) {
-            if (!NT_SUCCESS(SpmiReadBurst(c, a, 0x50, d, 2))) return FALSE;
+            if (!NT_SUCCESS(SpmiReadBurst(c, a, 0x50, d, 2)))
+                return FALSE;
             ULONG code = (ULONG)d[0] | ((ULONG)d[1] << 8);
-            if (code == 0x8000u) return FALSE;
-            if (code > 0x70E4u + 0x800u) code = 0;                /* small negative */
+            if (code == 0x8000u)
+                return FALSE;
+            if (code > 0x70E4u + 0x800u)
+                code = 0; /* small negative */
             *uv = (ULONG)(((ULONGLONG)code * 1875000ULL) / 0x70E4u);
             return TRUE;
         }
@@ -460,9 +498,11 @@ static BOOLEAN AdcReadUv(PBATT_CTX c, UCHAR ch, ULONG *uv)
 static BOOLEAN MeasureInput(PBATT_CTX c, ULONG *mv, ULONG *ma)
 {
     ULONG v = 0, i = 0, sum = 0;
-    if (!AdcReadUv(c, ADC_CH_MID_CHG, &v)) return FALSE;
+    if (!AdcReadUv(c, ADC_CH_MID_CHG, &v))
+        return FALSE;
     for (ULONG n = 0; n < 4u; n++) {
-        if (!AdcReadUv(c, ADC_CH_USB_IN_I, &i)) return FALSE;
+        if (!AdcReadUv(c, ADC_CH_USB_IN_I, &i))
+            return FALSE;
         sum += i;
     }
     *mv = v * 6u / 1000u;
@@ -475,23 +515,26 @@ static void LogInputLocked(PBATT_CTX c, const char *what, LONG batt_ma, UCHAR st
     ULONG mv = 0, ma = 0;
     UCHAR icl = 0, aicl = 0, path = 0;
     BOOLEAN ok = MeasureInput(c, &mv, &ma);
-    SpmiReadByte(c, c->ApidDcdc, 0x08, &icl);                     /* input limit in effect, 50 mA units */
+    SpmiReadByte(c, c->ApidDcdc, 0x08, &icl); /* input limit in effect, 50 mA units */
     SpmiReadByte(c, c->ApidDcdc, 0x0A, &aicl);
     SpmiReadByte(c, c->ApidDcdc, REG_DCDC_POWER_PATH, &path);
-    BattLog("in: %s %umV %umA = %umW%s (limit %umA aicl=%02x path=%02x) battery %dmA chg=%02x\n",
-            what, mv, ma, mv * ma / 1000u, ok ? "" : " NOT MEASURED", (ULONG)icl * 50u, aicl, path, -batt_ma, st1);
+    BattLog("in: %s %umV %umA = %umW%s (limit %umA aicl=%02x path=%02x) battery %dmA chg=%02x\n", what, mv, ma,
+            mv * ma / 1000u, ok ? "" : " NOT MEASURED", (ULONG)icl * 50u, aicl, path, -batt_ma, st1);
 }
 
 /* ---- Wireless charging ----
- * The Mi 10's wireless receiver starts by itself on a pad and feeds the USB input of the charger (Android: mi,wireless-by-usbin)
- * with 5 to 6.5 V. It must be loaded slowly: 50 mA more per poll, up to 800 mA (Android: BPP_DEFAULT_CURRENT). Every step is checked;
- * when the voltage sags or the charger stalls, the input is restarted 100 mA lower and stays there. No charger detection and no USB-PD
- * here, there is no cable. More than about 4 W needs the receiver's own I2C protocol and is not done. */
-#define WLS_MAX_STEP   16u       /* 800 mA in 50 mA steps */
-#define WLS_MIN_MV     5200u     /* Android backs off below this */
+ * The Mi 10's wireless receiver starts by itself on a pad and feeds the USB input of the charger (Android:
+ * mi,wireless-by-usbin) with 5 to 6.5 V. It must be loaded slowly: 50 mA more per poll, up to 800 mA (Android:
+ * BPP_DEFAULT_CURRENT). Every step is checked; when the voltage sags or the charger stalls, the input is restarted 100
+ * mA lower and stays there. No charger detection and no USB-PD here, there is no cable. More than about 4 W needs the
+ * receiver's own I2C protocol and is not done. */
+#define WLS_MAX_STEP 16u   /* 800 mA in 50 mA steps */
+#define WLS_MIN_MV   5200u /* Android backs off below this */
+
 static void WirelessLocked(PBATT_CTX c, BOOLEAN present)
 {
-    if (!c->WrUsbin) return;
+    if (!c->WrUsbin)
+        return;
     if (!present) {
         if (c->WlsStep) {
             SpmiUpdateBits(c, c->ApidUsbin, c->WrUsbin, REG_USBIN_CMD_ICL_OVR, 0x01, 0x00);
@@ -506,31 +549,37 @@ static void WirelessLocked(PBATT_CTX c, BOOLEAN present)
         return;
     }
     if (!c->WlsStep) {
-        SpmiWriteByte(c->WrUsbin, REG_USBIN_ADAPTER_ALLOW, 0x0C);                          /* any voltage from 5 to 12 V */
+        SpmiWriteByte(c->WrUsbin, REG_USBIN_ADAPTER_ALLOW, 0x0C); /* any voltage from 5 to 12 V */
         SpmiUpdateBits(c, c->ApidUsbin, c->WrUsbin, REG_USBIN_ICL_OPT, 0x01, 0x01);
-        SpmiUpdateBits(c, c->ApidUsbin, c->WrUsbin, REG_USBIN_CMD_ICL_OVR, 0x01, 0x01);    /* Android: SW_OVERRIDE_NO_CC_MODE */
+        SpmiUpdateBits(c, c->ApidUsbin, c->WrUsbin, REG_USBIN_CMD_ICL_OVR, 0x01,
+                       0x01); /* Android: SW_OVERRIDE_NO_CC_MODE */
         SpmiUpdateBits(c, c->ApidUsbin, c->WrUsbin, REG_USBIN_LOAD_CFG, 0x10, 0x10);
-        if (c->WrChg) SpmiUpdateBits(c, c->ApidChg, c->WrChg, REG_CHG_ENABLE_CMD, 0x01, 0x01);
+        if (c->WrChg)
+            SpmiUpdateBits(c, c->ApidChg, c->WrChg, REG_CHG_ENABLE_CMD, 0x01, 0x01);
         c->WlsStep = 2;
         c->WlsBad = 0;
     } else {
         ULONG mv = 0, ma = 0;
         UCHAR aicl = 0;
-        if (!MeasureInput(c, &mv, &ma)) return;
+        if (!MeasureInput(c, &mv, &ma))
+            return;
         SpmiReadByte(c, c->ApidDcdc, 0x0A, &aicl);
-        BOOLEAN stalled = (ma < 20u && !(aicl & 0x01u));                                   /* no current and AICL not finished */
+        BOOLEAN stalled = (ma < 20u && !(aicl & 0x01u)); /* no current and AICL not finished */
         if (stalled || mv < WLS_MIN_MV) {
             /* While climbing one bad reading is enough, later it takes three in a row */
-            if (c->WlsDone && ++c->WlsBad < 3u) return;
+            if (c->WlsDone && ++c->WlsBad < 3u)
+                return;
             c->WlsBad = 0;
             c->WlsStep = (UCHAR)(c->WlsStep > 4u ? c->WlsStep - 2u : 2u);
             c->WlsDone = TRUE;
-            BattLog("wls: %s at %umV %umA, input restarted with %umA\n", stalled ? "stalled" : "voltage too low", mv, ma, (ULONG)c->WlsStep * 50u);
+            BattLog("wls: %s at %umV %umA, input restarted with %umA\n", stalled ? "stalled" : "voltage too low", mv,
+                    ma, (ULONG)c->WlsStep * 50u);
             SpmiUpdateBits(c, c->ApidUsbin, c->WrUsbin, REG_USBIN_CMD_IL, 0x01, 0x01);
             PdSleepMs(100);
         } else {
             c->WlsBad = 0;
-            if (c->WlsDone) return;
+            if (c->WlsDone)
+                return;
             if (c->WlsStep >= WLS_MAX_STEP) {
                 c->WlsDone = TRUE;
                 BattLog("wls: full input current reached (%umV %umA)\n", mv, ma);
@@ -539,10 +588,12 @@ static void WirelessLocked(PBATT_CTX c, BOOLEAN present)
             c->WlsStep++;
         }
     }
-    SpmiWriteByte(c->WrUsbin, REG_USBIN_ICL_CFG, c->WlsStep);                              /* 50 mA units */
+    SpmiWriteByte(c->WrUsbin, REG_USBIN_ICL_CFG, c->WlsStep); /* 50 mA units */
     SpmiUpdateBits(c, c->ApidUsbin, c->WrUsbin, REG_USBIN_CMD_IL, 0x01, 0x00);
-    if (c->WrMisc) SpmiUpdateBits(c, c->ApidMisc, c->WrMisc, 0x44, 0x01, 0x01);            /* RERUN_AICL: use the new limit */
-    if (!c->WlsDone) BattLog("wls: wireless power, ICL=%umA\n", (ULONG)c->WlsStep * 50u);
+    if (c->WrMisc)
+        SpmiUpdateBits(c, c->ApidMisc, c->WrMisc, 0x44, 0x01, 0x01); /* RERUN_AICL: use the new limit */
+    if (!c->WlsDone)
+        BattLog("wls: wireless power, ICL=%umA\n", (ULONG)c->WlsStep * 50u);
 }
 
 /* ---- PM8150B USB-PD 2.0/3.0 Sink Negotiation (up to 9V @ 3A = 27W) ---- */
@@ -594,8 +645,7 @@ static BOOLEAN PdReceiveMsg(PBATT_CTX c, USHORT *out_hdr, ULONG *out_objs, ULONG
         nobj = (size - 2u) / 4u;
     for (ULONG i = 0; i < nobj && i < 7u; i++) {
         ULONG o = 2u + i * 4u;
-        out_objs[i] = (ULONG)buf[o] | ((ULONG)buf[o + 1] << 8) |
-                      ((ULONG)buf[o + 2] << 16) | ((ULONG)buf[o + 3] << 24);
+        out_objs[i] = (ULONG)buf[o] | ((ULONG)buf[o + 1] << 8) | ((ULONG)buf[o + 2] << 16) | ((ULONG)buf[o + 3] << 24);
     }
     *out_hdr = hdr;
     *out_nobj = nobj;
@@ -610,7 +660,7 @@ static BOOLEAN PdTransmitMsg(PBATT_CTX c, USHORT hdr, const ULONG *objs, ULONG n
         return FALSE; /* RX pending */
 
     PdClearTxControl(c);
-    SpmiWriteByte(c->WrPdphy, REG_PDPHY_TX_BUFFER_HDR,     (UCHAR)(hdr & 0xFFu));
+    SpmiWriteByte(c->WrPdphy, REG_PDPHY_TX_BUFFER_HDR, (UCHAR)(hdr & 0xFFu));
     SpmiWriteByte(c->WrPdphy, REG_PDPHY_TX_BUFFER_HDR + 1, (UCHAR)((hdr >> 8) & 0xFFu));
     for (ULONG i = 0; i < nobj && i < 7u; i++) {
         ULONG v = objs[i];
@@ -639,8 +689,7 @@ static BOOLEAN PdTransmitMsg(PBATT_CTX c, USHORT hdr, const ULONG *objs, ULONG n
             return TRUE;
         }
         if (st & (PDPHY_IRQ_MSG_TX_FAIL | PDPHY_IRQ_MSG_TX_DISCARD)) {
-            SpmiWriteByte(c->WrPdphy, REG_PDPHY_INT_LATCHED_CLR,
-                          PDPHY_IRQ_MSG_TX_FAIL | PDPHY_IRQ_MSG_TX_DISCARD);
+            SpmiWriteByte(c->WrPdphy, REG_PDPHY_INT_LATCHED_CLR, PDPHY_IRQ_MSG_TX_FAIL | PDPHY_IRQ_MSG_TX_DISCARD);
             return FALSE;
         }
         PdSleepMs(1);
@@ -683,8 +732,8 @@ static void UsbPdNegotiateLocked(PBATT_CTX c)
     SpmiWriteByte(c->WrPdphy, REG_PDPHY_EN_CONTROL, 0x00);
     PdSleepMs(1);
 
-    SpmiWriteByte(c->WrPdphy, REG_PDPHY_MSG_CONFIG, 0x01); /* Rev 2.0, PR=Sink, DR=UFP */
-    SpmiWriteByte(c->WrPdphy, REG_PDPHY_EN_CONTROL, 0x01); /* ENABLE */
+    SpmiWriteByte(c->WrPdphy, REG_PDPHY_MSG_CONFIG, 0x01);   /* Rev 2.0, PR=Sink, DR=UFP */
+    SpmiWriteByte(c->WrPdphy, REG_PDPHY_EN_CONTROL, 0x01);   /* ENABLE */
     SpmiWriteByte(c->WrPdphy, REG_PDPHY_FRAME_FILTER, 0x21); /* EN_SOP | EN_HARD_RESET */
     SpmiWriteByte(c->WrPdphy, REG_PDPHY_INT_EN_SET, 0x7F);
     SpmiWriteByte(c->WrPdphy, REG_PDPHY_INT_LATCHED_CLR, 0xFF);
@@ -749,8 +798,8 @@ static void UsbPdNegotiateLocked(PBATT_CTX c)
                 ((op_10ma & 0x3FFu) << 10) | (op_10ma & 0x3FFu);
     USHORT req_hdr = (USHORT)((1u << 12) | ((ULONG)c->PdMsgId << 9) | (1u << 6) | 0x02u);
     BOOLEAN tx_ok = PdTransmitMsg(c, req_hdr, &rdo, 1);
-    BattLog("pd: Request PDO[%u] %umV @ %umA (rdo=0x%08x) tx=%u\n",
-            best_idx + 1u, best_mv, best_ma, rdo, tx_ok ? 1u : 0u);
+    BattLog("pd: Request PDO[%u] %umV @ %umA (rdo=0x%08x) tx=%u\n", best_idx + 1u, best_mv, best_ma, rdo,
+            tx_ok ? 1u : 0u);
     if (!tx_ok)
         return;
 
@@ -782,14 +831,15 @@ static void UsbPdNegotiateLocked(PBATT_CTX c)
         c->PdCurrentMa = best_ma;
         if (c->WrUsbin) {
             UCHAR icl_raw = (UCHAR)(best_ma / 50u);
-            if (icl_raw > 60u) icl_raw = 60u;
-            if (icl_raw < 10u) icl_raw = 10u;
+            if (icl_raw > 60u)
+                icl_raw = 60u;
+            if (icl_raw < 10u)
+                icl_raw = 10u;
             SpmiWriteByte(c->WrUsbin, REG_USBIN_ADAPTER_ALLOW, 0x03);
             SpmiUpdateBits(c, c->ApidUsbin, c->WrUsbin, REG_USBIN_CMD_ICL_OVR, 0x01, 0x01);
             SpmiWriteByte(c->WrUsbin, REG_USBIN_ICL_CFG, icl_raw);
-            c->ApsdConfigured = TRUE;   /* the contract decides the current */
-            BattLog("pd: CONTRACT ACTIVE %umV @ %umA -> SMB5 ICL=%umA\n",
-                    best_mv, best_ma, (ULONG)icl_raw * 50u);
+            c->ApsdConfigured = TRUE; /* the contract decides the current */
+            BattLog("pd: CONTRACT ACTIVE %umV @ %umA -> SMB5 ICL=%umA\n", best_mv, best_ma, (ULONG)icl_raw * 50u);
         }
         /* Brief 100ms tail to politely Reject any immediate DR_Swap/Get_Sink_Cap */
         for (ULONG t = 0; t < 100u; t++) {
@@ -803,7 +853,7 @@ static void UsbPdNegotiateLocked(PBATT_CTX c)
             PdSleepMs(1);
         }
     } else if (c->PdTries < 2u) {
-        c->PdTries++;               /* the charger speaks USB-PD but did not answer: again at the next poll */
+        c->PdTries++; /* the charger speaks USB-PD but did not answer: again at the next poll */
         c->PdAttempted = FALSE;
         BattLog("pd: no answer to the request, try again (%u)\n", c->PdTries);
     }
@@ -812,17 +862,18 @@ static void UsbPdNegotiateLocked(PBATT_CTX c)
 static NTSTATUS SpmiInit(PBATT_CTX c)
 {
     NTSTATUS st = SpmiOpen(c);
-    if (!NT_SUCCESS(st)) return st;
+    if (!NT_SUCCESS(st))
+        return st;
 
     c->ApidFgSoc = PPID_PM8150B_FG_SOC;
     c->ApidFgBat = PPID_PM8150B_FG_BAT;
     c->ApidFgAdc = PPID_PM8150B_FG_ADC;
-    c->ApidChg   = c->WrChg    = PPID_PM8150B_CHG;
-    c->ApidDcdc  = c->WrDcdc   = PPID_PM8150B_DCDC;
-    c->ApidUsbin = c->WrUsbin  = PPID_PM8150B_USBIN;
-    c->ApidTypec = c->WrTypec  = PPID_PM8150B_TYPEC;
-    c->ApidMisc  = c->WrMisc   = PPID_PM8150B_MISC;
-    c->ApidPdphy = c->WrPdphy  = PPID_PM8150B_PDPHY;
+    c->ApidChg = c->WrChg = PPID_PM8150B_CHG;
+    c->ApidDcdc = c->WrDcdc = PPID_PM8150B_DCDC;
+    c->ApidUsbin = c->WrUsbin = PPID_PM8150B_USBIN;
+    c->ApidTypec = c->WrTypec = PPID_PM8150B_TYPEC;
+    c->ApidMisc = c->WrMisc = PPID_PM8150B_MISC;
+    c->ApidPdphy = c->WrPdphy = PPID_PM8150B_PDPHY;
     c->ApidGpio12 = c->WrGpio12 = PPID_PM8150B_GPIO12;
 
     /* The charger must identify itself (peripheral type 0x02) before anything is written. */
@@ -867,11 +918,14 @@ static BOOLEAN ReadHardwareSampleLocked(PBATT_CTX c, UMI_BATT_SAMPLE *out)
     } else {
         UCHAR cv = (cap[0] == cap[1]) ? cap[0] : (cap[0] ? cap[0] : cap[1]);
         ULONG raw_soc;
-        if (cv == 0) raw_soc = 0;
-        else if (cv >= 255) raw_soc = 100;
+        if (cv == 0)
+            raw_soc = 0;
+        else if (cv >= 255)
+            raw_soc = 100;
         else {
             raw_soc = (((ULONG)(cv - 1) * 98u) + 126u) / 253u + 1u;
-            if (raw_soc > 100u) raw_soc = 100u;
+            if (raw_soc > 100u)
+                raw_soc = 100u;
         }
         s.SocPercent = raw_soc;
     }
@@ -964,11 +1018,10 @@ static BOOLEAN ReadHardwareSampleLocked(PBATT_CTX c, UMI_BATT_SAMPLE *out)
             }
         }
         c->PrevOtgOn = otg_src;
-        BattLog("smb5: OTG 5V VBUS %s (tc_misc=0x%02x tc_src=0x%02x g12=%u)\n",
-                otg_src ? "ON" : "OFF", tc_misc, tc_src, c->WrGpio12 ? 1u : 0u);
+        BattLog("smb5: OTG 5V VBUS %s (tc_misc=0x%02x tc_src=0x%02x g12=%u)\n", otg_src ? "ON" : "OFF", tc_misc, tc_src,
+                c->WrGpio12 ? 1u : 0u);
     }
-    if (c->ApidUsbin != SPMI_NO_APID &&
-        NT_SUCCESS(SpmiReadByte(c, c->ApidUsbin, REG_USBIN_INT_RT_STS, &usbin))) {
+    if (c->ApidUsbin != SPMI_NO_APID && NT_SUCCESS(SpmiReadByte(c, c->ApidUsbin, REG_USBIN_INT_RT_STS, &usbin))) {
         got_usb = TRUE;
         s.UsbOnline = (!otg_src && ((usbin & (1u << 4)) != 0));
     }
@@ -978,7 +1031,9 @@ static BOOLEAN ReadHardwareSampleLocked(PBATT_CTX c, UMI_BATT_SAMPLE *out)
     SpmiReadByte(c, PPID_PM8150B_DCIN, REG_DCIN_INT_RT_STS, &dcin);
     BOOLEAN wls = (got_usb && s.UsbOnline && (dcin & 0x40u) && !(tc_misc & 0x01u));
     if ((usbin & 0x10u) != c->LastPort[0] || (dcin & 0x40u) != c->LastPort[1] || (tc_misc & 0x01u) != c->LastPort[2]) {
-        c->LastPort[0] = usbin & 0x10u; c->LastPort[1] = dcin & 0x40u; c->LastPort[2] = tc_misc & 0x01u;
+        c->LastPort[0] = usbin & 0x10u;
+        c->LastPort[1] = dcin & 0x40u;
+        c->LastPort[2] = tc_misc & 0x01u;
         c->PlugTicks = 0;
         BattLog("port: usbin=%02x dcin=%02x cc=%02x\n", usbin, dcin, tc_misc);
     }
@@ -990,14 +1045,14 @@ static BOOLEAN ReadHardwareSampleLocked(PBATT_CTX c, UMI_BATT_SAMPLE *out)
             if (!wls) {
                 if (!c->PrevUsbOnline || !c->ApsdConfigured)
                     Smb5ConfigurePluggedInLocked(c);
-                /* Not with the first sample: the negotiation takes up to 11 s and Windows waits for this device then. */
+                /* Not with the first sample: the negotiation takes up to 11 s and Windows waits for this device then.
+                 */
                 if (c->Sample.Valid && (!c->PrevUsbOnline || !c->PdAttempted))
                     UsbPdNegotiateLocked(c);
             }
             s.PowerState = BATTERY_POWER_ON_LINE;
             UCHAR st1 = 0, st2 = 0;
-            if (c->ApidChg != SPMI_NO_APID &&
-                NT_SUCCESS(SpmiReadByte(c, c->ApidChg, REG_CHG_STATUS_1, &st1)) &&
+            if (c->ApidChg != SPMI_NO_APID && NT_SUCCESS(SpmiReadByte(c, c->ApidChg, REG_CHG_STATUS_1, &st1)) &&
                 NT_SUCCESS(SpmiReadByte(c, c->ApidChg, REG_CHG_STATUS_2, &st2))) {
                 s.ChgStat1 = st1;
                 s.ChgStat2 = st2;
@@ -1035,8 +1090,10 @@ static BOOLEAN ReadHardwareSampleLocked(PBATT_CTX c, UMI_BATT_SAMPLE *out)
     c->PlugTicks++;
 
     if (cur_ok) {
-        if ((s.PowerState & BATTERY_DISCHARGING) && s.RateMw > 0) s.RateMw = 0;
-        if ((s.PowerState & BATTERY_CHARGING) && s.RateMw < 0)    s.RateMw = 0;
+        if ((s.PowerState & BATTERY_DISCHARGING) && s.RateMw > 0)
+            s.RateMw = 0;
+        if ((s.PowerState & BATTERY_CHARGING) && s.RateMw < 0)
+            s.RateMw = 0;
     }
 
     s.Timestamp100ns = KeQueryInterruptTime();
@@ -1053,14 +1110,14 @@ static NTSTATUS BattQueryTag(_In_ PVOID Context, _Out_ PULONG BatteryTag)
     return STATUS_SUCCESS;
 }
 
-static NTSTATUS BattQueryInformation(
-    _In_ PVOID Context, _In_ ULONG BatteryTag,
-    _In_ BATTERY_QUERY_INFORMATION_LEVEL Level, _In_ LONG AtRate,
-    _Out_writes_bytes_to_(BufferLength, *ReturnedLength) PVOID Buffer,
-    _In_ ULONG BufferLength, _Out_ PULONG ReturnedLength)
+static NTSTATUS BattQueryInformation(_In_ PVOID Context, _In_ ULONG BatteryTag,
+                                     _In_ BATTERY_QUERY_INFORMATION_LEVEL Level, _In_ LONG AtRate,
+                                     _Out_writes_bytes_to_(BufferLength, *ReturnedLength) PVOID Buffer,
+                                     _In_ ULONG BufferLength, _Out_ PULONG ReturnedLength)
 {
     PBATT_CTX c = (PBATT_CTX)Context;
-    if (BatteryTag != 1) return STATUS_NO_SUCH_DEVICE;
+    if (BatteryTag != 1)
+        return STATUS_NO_SUCH_DEVICE;
 
     PVOID src = NULL;
     ULONG len = 0;
@@ -1069,33 +1126,39 @@ static NTSTATUS BattQueryInformation(
     BATTERY_MANUFACTURE_DATE mdate;
     ULONG ulval = 0;
 
-    static const WCHAR kDevName[]  = L"Xiaomi Mi 10 Battery";
-    static const WCHAR kMfgName[]  = L"Xiaomi";
+    static const WCHAR kDevName[] = L"Xiaomi Mi 10 Battery";
+    static const WCHAR kMfgName[] = L"Xiaomi";
     static const WCHAR kUniqueId[] = L"UMI-BM4N-001";
-    static const WCHAR kSerial[]   = L"UMI0001";
+    static const WCHAR kSerial[] = L"UMI0001";
 
     switch (Level) {
     case BatteryInformation:
         RtlZeroMemory(&bi, sizeof(bi));
         bi.Capabilities = BATTERY_SYSTEM_BATTERY;
         bi.Technology = 1;
-        bi.Chemistry[0] = 'L'; bi.Chemistry[1] = 'I'; bi.Chemistry[2] = 'O'; bi.Chemistry[3] = 'N';
+        bi.Chemistry[0] = 'L';
+        bi.Chemistry[1] = 'I';
+        bi.Chemistry[2] = 'O';
+        bi.Chemistry[3] = 'N';
         bi.DesignedCapacity = UMI_DESIGN_MWH;
         bi.FullChargedCapacity = UMI_DESIGN_MWH;
         bi.DefaultAlert1 = UMI_ALERT_CRIT_MWH;
         bi.DefaultAlert2 = UMI_ALERT_LOW_MWH;
-        src = &bi; len = sizeof(bi);
+        src = &bi;
+        len = sizeof(bi);
         break;
     case BatteryGranularityInformation:
         scale.Granularity = UMI_DESIGN_MWH / 100u;
         scale.Capacity = UMI_DESIGN_MWH;
-        src = &scale; len = sizeof(scale);
+        src = &scale;
+        len = sizeof(scale);
         break;
     case BatteryTemperature:
         KeWaitForSingleObject(&c->Lock, Executive, KernelMode, FALSE, NULL);
         ulval = c->Sample.Valid ? c->Sample.TempTenthK : 2982u;
         KeReleaseMutex(&c->Lock, FALSE);
-        src = &ulval; len = sizeof(ulval);
+        src = &ulval;
+        len = sizeof(ulval);
         break;
     case BatteryEstimatedTime: {
         UMI_BATT_SAMPLE s;
@@ -1109,23 +1172,39 @@ static NTSTATUS BattQueryInformation(
         } else {
             ulval = BATTERY_UNKNOWN_TIME;
         }
-        src = &ulval; len = sizeof(ulval);
+        src = &ulval;
+        len = sizeof(ulval);
         break;
     }
-    case BatteryDeviceName:      src = (PVOID)kDevName;  len = sizeof(kDevName);  break;
-    case BatteryManufactureName: src = (PVOID)kMfgName;  len = sizeof(kMfgName);  break;
-    case BatteryUniqueID:        src = (PVOID)kUniqueId; len = sizeof(kUniqueId); break;
-    case BatterySerialNumber:    src = (PVOID)kSerial;   len = sizeof(kSerial);   break;
-    case BatteryManufactureDate:
-        mdate.Day = 13; mdate.Month = 2; mdate.Year = 2020;
-        src = &mdate; len = sizeof(mdate);
+    case BatteryDeviceName:
+        src = (PVOID)kDevName;
+        len = sizeof(kDevName);
         break;
-    default:
-        return STATUS_INVALID_DEVICE_REQUEST;
+    case BatteryManufactureName:
+        src = (PVOID)kMfgName;
+        len = sizeof(kMfgName);
+        break;
+    case BatteryUniqueID:
+        src = (PVOID)kUniqueId;
+        len = sizeof(kUniqueId);
+        break;
+    case BatterySerialNumber:
+        src = (PVOID)kSerial;
+        len = sizeof(kSerial);
+        break;
+    case BatteryManufactureDate:
+        mdate.Day = 13;
+        mdate.Month = 2;
+        mdate.Year = 2020;
+        src = &mdate;
+        len = sizeof(mdate);
+        break;
+    default: return STATUS_INVALID_DEVICE_REQUEST;
     }
 
     *ReturnedLength = len;
-    if (BufferLength < len) return STATUS_BUFFER_TOO_SMALL;
+    if (BufferLength < len)
+        return STATUS_BUFFER_TOO_SMALL;
     RtlCopyMemory(Buffer, src, len);
     return STATUS_SUCCESS;
 }
@@ -1133,12 +1212,14 @@ static NTSTATUS BattQueryInformation(
 static NTSTATUS BattQueryStatus(_In_ PVOID Context, _In_ ULONG BatteryTag, _Out_ PBATTERY_STATUS BatteryStatus)
 {
     PBATT_CTX c = (PBATT_CTX)Context;
-    if (BatteryTag != 1) return STATUS_NO_SUCH_DEVICE;
+    if (BatteryTag != 1)
+        return STATUS_NO_SUCH_DEVICE;
 
     UMI_BATT_SAMPLE s;
-    LARGE_INTEGER to; to.QuadPart = -500 * 10000LL;
+    LARGE_INTEGER to;
+    to.QuadPart = -500 * 10000LL;
     if (KeWaitForSingleObject(&c->Lock, Executive, KernelMode, FALSE, c->Sample.Valid ? &to : NULL) == STATUS_TIMEOUT) {
-        s = c->Sample;                      /* busy with the charger: the last values */
+        s = c->Sample; /* busy with the charger: the last values */
         BatteryStatus->PowerState = s.PowerState;
         BatteryStatus->Capacity = s.CapacityMwh;
         BatteryStatus->Voltage = s.VoltageMv;
@@ -1147,12 +1228,14 @@ static NTSTATUS BattQueryStatus(_In_ PVOID Context, _In_ ULONG BatteryTag, _Out_
     }
     ULONGLONG now = KeQueryInterruptTime();
     if (!c->Sample.Valid || (now - c->Sample.Timestamp100ns) >= 5000000ULL) {
-        if (ReadHardwareSampleLocked(c, &s)) c->Sample = s;
+        if (ReadHardwareSampleLocked(c, &s))
+            c->Sample = s;
     }
     s = c->Sample;
     KeReleaseMutex(&c->Lock, FALSE);
 
-    if (!s.Valid) return STATUS_DEVICE_NOT_READY;
+    if (!s.Valid)
+        return STATUS_DEVICE_NOT_READY;
     BatteryStatus->PowerState = s.PowerState;
     BatteryStatus->Capacity = s.CapacityMwh;
     BatteryStatus->Voltage = s.VoltageMv;
@@ -1163,7 +1246,8 @@ static NTSTATUS BattQueryStatus(_In_ PVOID Context, _In_ ULONG BatteryTag, _Out_
 static NTSTATUS BattSetStatusNotify(_In_ PVOID Context, _In_ ULONG BatteryTag, _In_ PBATTERY_NOTIFY BatteryNotify)
 {
     PBATT_CTX c = (PBATT_CTX)Context;
-    if (BatteryTag != 1) return STATUS_NO_SUCH_DEVICE;
+    if (BatteryTag != 1)
+        return STATUS_NO_SUCH_DEVICE;
     KeWaitForSingleObject(&c->Lock, Executive, KernelMode, FALSE, NULL);
     c->Notify = *BatteryNotify;
     c->NotifyEnabled = TRUE;
@@ -1180,8 +1264,8 @@ static NTSTATUS BattDisableStatusNotify(_In_ PVOID Context)
     return STATUS_SUCCESS;
 }
 
-static NTSTATUS BattSetInformation(_In_ PVOID Context, _In_ ULONG BatteryTag,
-                                   _In_ BATTERY_SET_INFORMATION_LEVEL Level, _In_opt_ PVOID Buffer)
+static NTSTATUS BattSetInformation(_In_ PVOID Context, _In_ ULONG BatteryTag, _In_ BATTERY_SET_INFORMATION_LEVEL Level,
+                                   _In_opt_ PVOID Buffer)
 {
     UNREFERENCED_PARAMETER(Context);
     UNREFERENCED_PARAMETER(BatteryTag);
@@ -1192,10 +1276,12 @@ static NTSTATUS BattSetInformation(_In_ PVOID Context, _In_ ULONG BatteryTag,
 
 /* ---- KMDF Callbacks ---- */
 EVT_WDF_TIMER BattTimerTick;
+
 VOID BattTimerTick(_In_ WDFTIMER Timer)
 {
     PBATT_CTX c = GetBattCtx(WdfTimerGetParentObject(Timer));
-    if (!InterlockedCompareExchange(&c->Running, 1, 1)) return;
+    if (!InterlockedCompareExchange(&c->Running, 1, 1))
+        return;
 
     BOOLEAN notify = FALSE;
     UMI_BATT_SAMPLE prev, cur;
@@ -1208,8 +1294,7 @@ VOID BattTimerTick(_In_ WDFTIMER Timer)
         if (!prev.Valid || prev.PowerState != cur.PowerState || prev.SocPercent != cur.SocPercent) {
             notify = TRUE;
         } else if (c->NotifyEnabled) {
-            if ((cur.PowerState != c->Notify.PowerState) ||
-                (cur.CapacityMwh < c->Notify.LowCapacity) ||
+            if ((cur.PowerState != c->Notify.PowerState) || (cur.CapacityMwh < c->Notify.LowCapacity) ||
                 (cur.CapacityMwh > c->Notify.HighCapacity)) {
                 notify = TRUE;
             }
@@ -1219,8 +1304,8 @@ VOID BattTimerTick(_In_ WDFTIMER Timer)
 
     if (ok && (notify || (c->Ticks % 15) == 0)) {
         BattLog("batt: soc=%u%%(raw=%02x/%02x) V=%umV I=%dmA rate=%dmW T=%u usb=%u chg=%02x/%02x ps=0x%x\n",
-                cur.SocPercent, cur.CapRaw0, cur.CapRaw1, cur.VoltageMv, cur.CurrentMa, cur.RateMw,
-                cur.TempTenthK, cur.UsbOnline ? 1u : 0u, cur.ChgStat1, cur.ChgStat2, cur.PowerState);
+                cur.SocPercent, cur.CapRaw0, cur.CapRaw1, cur.VoltageMv, cur.CurrentMa, cur.RateMw, cur.TempTenthK,
+                cur.UsbOnline ? 1u : 0u, cur.ChgStat1, cur.ChgStat2, cur.PowerState);
     }
     c->Ticks++;
 
@@ -1232,6 +1317,7 @@ VOID BattTimerTick(_In_ WDFTIMER Timer)
 }
 
 EVT_WDFDEVICE_WDM_IRP_PREPROCESS BattPreprocessIoctl;
+
 NTSTATUS BattPreprocessIoctl(_In_ WDFDEVICE Device, _Inout_ PIRP Irp)
 {
     PBATT_CTX c = GetBattCtx(Device);
@@ -1245,6 +1331,7 @@ NTSTATUS BattPreprocessIoctl(_In_ WDFDEVICE Device, _Inout_ PIRP Irp)
 }
 
 EVT_WDF_DEVICE_PREPARE_HARDWARE BattPrepareHardware;
+
 NTSTATUS BattPrepareHardware(_In_ WDFDEVICE Device, _In_ WDFCMRESLIST Raw, _In_ WDFCMRESLIST Tr)
 {
     UNREFERENCED_PARAMETER(Raw);
@@ -1264,8 +1351,8 @@ NTSTATUS BattPrepareHardware(_In_ WDFDEVICE Device, _In_ WDFCMRESLIST Raw, _In_ 
     if (ReadHardwareSampleLocked(c, &s)) {
         c->Sample = s;
         BattLog("batt: initial soc=%u%%(raw=%02x/%02x) V=%umV I=%dmA rate=%dmW T=%u usb=%u chg=%02x/%02x ps=0x%x\n",
-                s.SocPercent, s.CapRaw0, s.CapRaw1, s.VoltageMv, s.CurrentMa, s.RateMw,
-                s.TempTenthK, s.UsbOnline ? 1u : 0u, s.ChgStat1, s.ChgStat2, s.PowerState);
+                s.SocPercent, s.CapRaw0, s.CapRaw1, s.VoltageMv, s.CurrentMa, s.RateMw, s.TempTenthK,
+                s.UsbOnline ? 1u : 0u, s.ChgStat1, s.ChgStat2, s.PowerState);
     }
     KeReleaseMutex(&c->Lock, FALSE);
 
@@ -1293,6 +1380,7 @@ NTSTATUS BattPrepareHardware(_In_ WDFDEVICE Device, _In_ WDFCMRESLIST Raw, _In_ 
 }
 
 EVT_WDF_DEVICE_RELEASE_HARDWARE BattReleaseHardware;
+
 NTSTATUS BattReleaseHardware(_In_ WDFDEVICE Device, _In_ WDFCMRESLIST Tr)
 {
     UNREFERENCED_PARAMETER(Tr);
@@ -1301,25 +1389,33 @@ NTSTATUS BattReleaseHardware(_In_ WDFDEVICE Device, _In_ WDFCMRESLIST Tr)
     WdfTimerStop(c->Timer, TRUE);
     PVOID cd = c->ClassData;
     c->ClassData = NULL;
-    if (cd) BatteryClassUnload(cd);
-    if (c->SystemRequired) { PoUnregisterSystemState(c->SystemRequired); c->SystemRequired = NULL; }
+    if (cd)
+        BatteryClassUnload(cd);
+    if (c->SystemRequired) {
+        PoUnregisterSystemState(c->SystemRequired);
+        c->SystemRequired = NULL;
+    }
     SpmiClose();
     return STATUS_SUCCESS;
 }
 
 EVT_WDF_DEVICE_D0_ENTRY BattD0Entry;
+
 NTSTATUS BattD0Entry(_In_ WDFDEVICE Device, _In_ WDF_POWER_DEVICE_STATE Prev)
 {
     UNREFERENCED_PARAMETER(Prev);
     PBATT_CTX c = GetBattCtx(Device);
-    /* The system stays out of the deepest standby (the phone hard-resets there); the display still turns off. Was in umi-buttons. */
-    if (!c->SystemRequired) c->SystemRequired = PoRegisterSystemState(NULL, ES_SYSTEM_REQUIRED | ES_CONTINUOUS);
+    /* The system stays out of the deepest standby (the phone hard-resets there); the display still turns off. Was in
+     * umi-buttons. */
+    if (!c->SystemRequired)
+        c->SystemRequired = PoRegisterSystemState(NULL, ES_SYSTEM_REQUIRED | ES_CONTINUOUS);
     InterlockedExchange(&c->Running, 1);
     WdfTimerStart(c->Timer, WDF_REL_TIMEOUT_IN_MS(UMI_POLL_MS));
     return STATUS_SUCCESS;
 }
 
 EVT_WDF_DEVICE_D0_EXIT BattD0Exit;
+
 NTSTATUS BattD0Exit(_In_ WDFDEVICE Device, _In_ WDF_POWER_DEVICE_STATE Next)
 {
     UNREFERENCED_PARAMETER(Next);
@@ -1330,15 +1426,17 @@ NTSTATUS BattD0Exit(_In_ WDFDEVICE Device, _In_ WDF_POWER_DEVICE_STATE Next)
 }
 
 EVT_WDF_DRIVER_DEVICE_ADD BattDeviceAdd;
+
 NTSTATUS BattDeviceAdd(_In_ WDFDRIVER Driver, _Inout_ PWDFDEVICE_INIT DeviceInit)
 {
     UNREFERENCED_PARAMETER(Driver);
     WdfDeviceInitSetDeviceType(DeviceInit, FILE_DEVICE_BATTERY);
     WdfDeviceInitSetIoType(DeviceInit, WdfDeviceIoBuffered);
 
-    NTSTATUS st = WdfDeviceInitAssignWdmIrpPreprocessCallback(
-        DeviceInit, BattPreprocessIoctl, IRP_MJ_DEVICE_CONTROL, NULL, 0);
-    if (!NT_SUCCESS(st)) return st;
+    NTSTATUS st =
+        WdfDeviceInitAssignWdmIrpPreprocessCallback(DeviceInit, BattPreprocessIoctl, IRP_MJ_DEVICE_CONTROL, NULL, 0);
+    if (!NT_SUCCESS(st))
+        return st;
 
     WDF_PNPPOWER_EVENT_CALLBACKS pnp;
     WDF_PNPPOWER_EVENT_CALLBACKS_INIT(&pnp);
@@ -1354,7 +1452,8 @@ NTSTATUS BattDeviceAdd(_In_ WDFDRIVER Driver, _Inout_ PWDFDEVICE_INIT DeviceInit
 
     WDFDEVICE device;
     st = WdfDeviceCreate(&DeviceInit, &attr, &device);
-    if (!NT_SUCCESS(st)) return st;
+    if (!NT_SUCCESS(st))
+        return st;
 
     PBATT_CTX c = GetBattCtx(device);
     RtlZeroMemory(c, sizeof(*c));
@@ -1362,11 +1461,11 @@ NTSTATUS BattDeviceAdd(_In_ WDFDRIVER Driver, _Inout_ PWDFDEVICE_INIT DeviceInit
     c->ApidFgSoc = SPMI_NO_APID;
     c->ApidFgBat = SPMI_NO_APID;
     c->ApidFgAdc = SPMI_NO_APID;
-    c->ApidChg   = SPMI_NO_APID;
-    c->ApidDcdc  = SPMI_NO_APID;
+    c->ApidChg = SPMI_NO_APID;
+    c->ApidDcdc = SPMI_NO_APID;
     c->ApidUsbin = SPMI_NO_APID;
     c->ApidTypec = SPMI_NO_APID;
-    c->ApidMisc  = SPMI_NO_APID;
+    c->ApidMisc = SPMI_NO_APID;
     KeInitializeMutex(&c->Lock, 0);
 
     WDF_TIMER_CONFIG tc;

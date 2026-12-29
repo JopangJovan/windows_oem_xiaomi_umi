@@ -5,6 +5,6 @@
 # switch "Disable Read Only Buffer vectorization"; this makes it always act as set. Test: gpu-port/d3dtest/matlk.exe (must equal " w", the software renderer).
 _T = 'Shader compiler: read the values of a structured/raw buffer one by one (the 650 returns only the first value of a joined read)'
 PATCHES = [
- (0x86F718, 0x350006A8, 0x14000035, _T + ', arm64 copy'),
- (0x1469164, 0x350006A8, 0x14000035, _T + ', arm64ec copy (x64 programs)'),
+    (0x86F718, 0x350006A8, 0x14000035, _T + ', arm64 copy'),
+    (0x1469164, 0x350006A8, 0x14000035, _T + ', arm64ec copy (x64 programs)'),
 ]
