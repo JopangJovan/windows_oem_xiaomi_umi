@@ -2,6 +2,7 @@
 /* Xiaomi Mi 10 (umi) SM8250 SLPI FastRPC (SENSORS_PD + adsp_listener_next2 + apps_std) */
 
 #include "umi_sensors.h"
+#include "../umi_persist.h"
 
 typedef struct _UMI_FILE_DIR_INFO {
     ULONG NextEntryOffset;
@@ -103,8 +104,10 @@ static STD_FILE g_files[MAX_FILES];
 
 typedef struct {
     BOOLEAN used;
-    HANDLE hDir;
+    HANDLE hDir; /* NULL: a folder on the calibration partition */
     BOOLEAN first;
+    u32 position;
+    PERSIST_NODE node;
 } STD_DIR;
 
 static STD_DIR g_dirs[MAX_DIRS];
@@ -192,6 +195,8 @@ static BOOLEAN str_starts_with(const char *s, const char *pfx)
     return TRUE;
 }
 
+#define SENSOR_FILES L"\\SystemRoot\\System32\\drivers\\umi-sensors\\persist_sensors\\"
+
 /* Map SLPI UNIX path to Windows NT path under \SystemRoot\System32\drivers\umi-sensors\persist_sensors\ */
 static void map_dsp_path(const char *unix_path, WCHAR *wout, u32 wcap)
 {
@@ -225,7 +230,7 @@ static void map_dsp_path(const char *unix_path, WCHAR *wout, u32 wcap)
         sub = "registry\\registry\\";
     }
 
-    const WCHAR *base = L"\\SystemRoot\\System32\\drivers\\umi-sensors\\persist_sensors\\";
+    const WCHAR *base = SENSOR_FILES;
     u32 idx = 0;
     while (base[idx] && idx + 1 < wcap) {
         wout[idx] = base[idx];
@@ -244,6 +249,21 @@ static void map_dsp_path(const char *unix_path, WCHAR *wout, u32 wcap)
     wout[idx] = 0;
 }
 
+/* The same file on the phone's calibration partition, which is asked first. */
+static void persist_name(const WCHAR *wpath, char *out, u32 cap)
+{
+    static const char top[] = "sensors/";
+    u32 n = 0, skip = ARRAYSIZE(SENSOR_FILES) - 1u;
+    for (; top[n]; n++)
+        out[n] = top[n];
+    for (u32 i = 0; i < skip; i++)
+        if (!wpath[i]) /* the folder itself */
+            skip = i;
+    for (const WCHAR *p = wpath + skip; *p && n + 1u < cap; p++)
+        out[n++] = *p == L'\\' ? '/' : (char)*p;
+    out[n] = 0;
+}
+
 static u8 *load_nt_file(const WCHAR *wpath, u32 *out_sz)
 {
     UNICODE_STRING path;
@@ -251,6 +271,11 @@ static u8 *load_nt_file(const WCHAR *wpath, u32 *out_sz)
     IO_STATUS_BLOCK iosb;
     HANDLE h = NULL;
     FILE_STANDARD_INFORMATION fsi;
+    char persist[260];
+    persist_name(wpath, persist, sizeof(persist));
+    u8 *cal = umi_persist_read(persist, out_sz);
+    if (cal)
+        return cal;
     *out_sz = 0;
 
     RtlInitUnicodeString(&path, wpath);
@@ -292,6 +317,10 @@ static BOOLEAN stat_nt_path(const WCHAR *wpath, BOOLEAN *is_dir, u64 *size)
     IO_STATUS_BLOCK iosb;
     HANDLE h = NULL;
     FILE_STANDARD_INFORMATION fsi;
+    char persist[260];
+    persist_name(wpath, persist, sizeof(persist));
+    if (umi_persist_stat(persist, is_dir, size))
+        return TRUE;
     RtlInitUnicodeString(&path, wpath);
     InitializeObjectAttributes(&oa, &path, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
     NTSTATUS st = ZwCreateFile(&h, FILE_READ_ATTRIBUTES | SYNCHRONIZE, &oa, &iosb, NULL, FILE_ATTRIBUTE_NORMAL,
@@ -627,9 +656,13 @@ static s32 dispatch_reverse_rpc(u32 handle, u32 sc, const u8 *in_raw, u32 in_raw
         OBJECT_ATTRIBUTES oa;
         IO_STATUS_BLOCK iosb;
         HANDLE h = NULL;
+        PERSIST_NODE node;
+        char persist[260];
+        persist_name(wp, persist, sizeof(persist));
+        BOOLEAN cal = persist_path(persist, &node) && node.dir;
         RtlInitUnicodeString(&path, wp);
         InitializeObjectAttributes(&oa, &path, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
-        NTSTATUS st = ZwCreateFile(&h, FILE_LIST_DIRECTORY | SYNCHRONIZE, &oa, &iosb, NULL, FILE_ATTRIBUTE_DIRECTORY,
+        NTSTATUS st = cal ? STATUS_SUCCESS : ZwCreateFile(&h, FILE_LIST_DIRECTORY | SYNCHRONIZE, &oa, &iosb, NULL, FILE_ATTRIBUTE_DIRECTORY,
                                    FILE_SHARE_READ | FILE_SHARE_WRITE, FILE_OPEN,
                                    FILE_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT, NULL, 0);
         if (!NT_SUCCESS(st)) {
@@ -641,20 +674,23 @@ static s32 dispatch_reverse_rpc(u32 handle, u32 sc, const u8 *in_raw, u32 in_raw
                 g_dirs[i].used = TRUE;
                 g_dirs[i].hDir = h;
                 g_dirs[i].first = TRUE;
+                g_dirs[i].node = node;
                 u64 dh = i;
                 if (n_out >= 1 && out_len[0] >= 8)
                     RtlCopyMemory(out_ptr[0], &dh, 8);
-                umi_log("apps_std: opendir('%s') -> dir=%u\n", p, i);
+                umi_log("apps_std: opendir('%s') -> dir=%u (%s)\n", p, i, cal ? "persist" : "file");
                 return 0;
             }
         }
-        ZwClose(h);
+        if (h)
+            ZwClose(h);
         return 24;
     }
     case 27: { /* closedir(DIR) */
         u64 dh = (n_in >= 1 && in_len[0] >= 8) ? *(const u64 *)in_ptr[0] : 0;
         if (dh > 0 && dh < MAX_DIRS && g_dirs[dh].used) {
-            ZwClose(g_dirs[dh].hDir);
+            if (g_dirs[dh].hDir)
+                ZwClose(g_dirs[dh].hDir);
             RtlZeroMemory(&g_dirs[dh], sizeof(STD_DIR));
         }
         return 0;
@@ -663,6 +699,19 @@ static s32 dispatch_reverse_rpc(u32 handle, u32 sc, const u8 *in_raw, u32 in_raw
         u64 dh = (n_in >= 1 && in_len[0] >= 8) ? *(const u64 *)in_ptr[0] : 0;
         if (dh == 0 || dh >= MAX_DIRS || !g_dirs[dh].used)
             return 9;
+        if (!g_dirs[dh].hDir) {
+            char name[256];
+            s32 ino = 1, eof = persist_entry(&g_dirs[dh].node, NULL, 0, g_dirs[dh].position++, name) == 0;
+            if (n_out >= 1 && out_len[0] >= 264) {
+                if (!eof) {
+                    RtlCopyMemory(out_ptr[0], &ino, 4);
+                    for (u32 k = 0; k < 255u && name[k]; k++)
+                        out_ptr[0][4 + k] = (u8)name[k];
+                }
+                RtlCopyMemory(out_ptr[0] + 260, &eof, 4);
+            }
+            return 0;
+        }
         u8 fbuf[600];
         IO_STATUS_BLOCK iosb;
         NTSTATUS st = ZwQueryDirectoryFile(g_dirs[dh].hDir, NULL, NULL, NULL, &iosb, fbuf, sizeof(fbuf),
@@ -939,10 +988,11 @@ void umi_fastrpc_stop(void)
         g_files[i].data = NULL;
     }
     for (u32 i = 1; i < MAX_DIRS; i++) {
-        if (g_dirs[i].used)
+        if (g_dirs[i].used && g_dirs[i].hDir)
             ZwClose(g_dirs[i].hDir);
-        g_dirs[i].used = FALSE;
+        RtlZeroMemory(&g_dirs[i], sizeof(STD_DIR));
     }
+    umi_persist_close();
     if (g_next2_in_buf) {
         ExFreePoolWithTag(g_next2_in_buf, UMI_TAG);
         g_next2_in_buf = NULL;

@@ -190,7 +190,7 @@ static NTSTATUS EvtDevicePrepareHardware(WDFDEVICE Device, WDFCMRESLIST Raw, WDF
 
     umi_log_init();
     umi_log(
-        "=== umi-sensors.sys v1.0.0.14 PrepareHardware (SLPI + FastRPC + QMI + 6-Sensor HUTRR39 + Mag & Compass) ===\n");
+        "=== umi-sensors.sys v1.2.0.2 PrepareHardware (SLPI + FastRPC + QMI + 6-Sensor HUTRR39 + Mag & Compass) ===\n");
 
     umi_hid_init(Device);
     umi_board_start(Device, Translated);

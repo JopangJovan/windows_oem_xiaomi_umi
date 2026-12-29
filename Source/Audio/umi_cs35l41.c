@@ -7,6 +7,7 @@
 #include "umi_hw.h"
 #include "umi_cs35l41_otp.h"
 #include "umi_cs35l41_audio.h"
+#include "../umi_persist.h"
 
 #define UMI_TLMM_NORTH_PHYS 0x0F900000ULL
 #define UMI_TLMM_SIZE       0x00100000u
@@ -484,13 +485,22 @@ static BOOLEAN cs_dsp_boot(u8 a)
     }
     u32 xm = g_cspl_xm[a == 0x42];
     u32 cal_sz = 0;
-    u8 *cal = umi_load_fw(a == 0x42 ? "cs35l41_cal_right.bin" : "cs35l41_cal.bin", &cal_sz);
+    /* From the phone's own calibration partition, else from the driver's folder. */
+    const char *from = "persist";
+    u8 *cal = umi_persist_read(a == 0x42 ? "audio/cs35l41_cal_right.bin" : "audio/cs35l41_cal.bin", &cal_sz);
+    umi_persist_close();
     u32 res = (cal && cal_sz == 4) ? le32(cal) : 0;
     umi_free_fw(cal);
+    if (res < 2000 || res > 30000) {
+        from = "file";
+        cal = umi_load_fw(a == 0x42 ? "cs35l41_cal_right.bin" : "cs35l41_cal.bin", &cal_sz);
+        res = (cal && cal_sz == 4) ? le32(cal) : 0;
+        umi_free_fw(cal);
+    }
     g_unit_cal[a == 0x42] = (res >= 2000 && res <= 30000);
     if (!g_unit_cal[a == 0x42])
         res = 8392;
-    umi_log("cs35l41: amp 0x%x cal R=%u (%s)\n", a, res, g_unit_cal[a == 0x42] ? "unit" : "fallback");
+    umi_log("cs35l41: amp 0x%x cal R=%u (%s)\n", a, res, g_unit_cal[a == 0x42] ? from : "default value");
     if (!xm || !cs_update(a, xm + 7 * 4, 0xffffff, res) || !cs_update(a, xm + 9 * 4, 0xffffff, 1) ||
         !cs_update(a, xm + 10 * 4, 0xffffff, res + 1) || !cs_write(a, 0x4c50, 0x28) || !cs_write(a, 0x4c54, 0x21) ||
         !cs_write(a, 0x4c58, 0x3a) || !cs_write(a, 0x4c5c, 0x3b))
