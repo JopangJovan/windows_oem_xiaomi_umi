@@ -29,8 +29,8 @@ Everything in `Drivers/` is the exact set that runs on the phone (2026-12-29).
 | 🔌 Charge               |       | ✅ |
 | 📳 Vibration motor      |       | ✅ |
 | 🔦 LED                  |       | ❌ |
-| 📸 Camera Flash         |       | ❌ |
-| 🏷️ NFC                 |       | ❌ |
+| 📸 Camera Flash         |       | ✅ |
+| 🏷️ NFC                 |       | ✅ |
 | 📸 Camera               |       | ❌ |
 | 🧬 Fingerprint scanner  |       | ❌ |
 
@@ -108,6 +108,13 @@ The GPU driver (`Drivers/GPU`) is Qualcomm's Adreno 690 driver, patched for the 
 | `emb` | Microsoft's `CellUserModeInterconnect.sys`, `cellmux` and `rilproxy` | Drivers no, **our own INF**: the interconnect may only run once, or Windows stops with 0x139 |
 | `WindowsPhone/*` | Phone lines, messages, call window and SIM services of the [WOA Project](https://github.com/WOA-Project), MIT license, with files of older Windows builds | Signed again. **Patched**: `CellularLineAdapter.dll` for the phone service of build 22621 (`Source/Modem/ril/patch_line_adapter.py`); one Windows class is left alone in `PhoneLines.inf`; four parts are not installed |
 
+### NFC and camera light
+
+| Folder | What it is | Changed? |
+|---|---|---|
+| `NFC` | `NxpNfcClientDriver`: runs the NXP SN100T under Microsoft's NFC support | **Our own driver**, not made or supported by NXP |
+| `Flash` | `qccamflash8250`: the rear light as a Windows lamp, for every program that uses `Windows.Devices.Lights.Lamp` | **Our own driver**, not made or supported by Qualcomm |
+
 These are test-signed files. Patched files are not official Qualcomm drivers. What was changed, instruction by instruction: [GPU](Source/QualcommGPU/patcher/PATCHES.md), and the scripts in `Source/SoC`.
 
 ## Before you install
@@ -125,8 +132,11 @@ These are test-signed files. Patched files are not official Qualcomm drivers. Wh
   5. For the call window, copy `Apps\CallWindow\CallWindow.exe` to `C:\Program Files\CallWindow` and put a shortcut to it into the startup folder (`shell:startup`). It stays hidden until there is a call. Without it, a Windows like tiny11 shows nothing to end a call with.
   - Later, never install or update these packages while the modem runs, the phone can reset. Delete `umi-modem.on` and restart first.
 
+- **Flashlight (optional):** Windows 11 has no flashlight button of its own. Copy `Apps\Flashlight\Flashlight.exe` to `C:\Program Files\Flashlight`; for an icon next to the clock (one tap: on or off), put a shortcut to it with `/tray` into the startup folder (`shell:startup`).
+
 ## Known limits
 
+- The camera light is a steady light only (at most 150 mA per LED), there is no flash for photos. NFC reads tags and cards; payments and card emulation are off.
 - The GPU always runs at 587 MHz, and a GPU hang ends in a blue screen.
 - After a restart within about 100 seconds of the start, the GPU stays off once: its driver only counts a start as good after 60 seconds. `sc config QCDX start= demand` and a restart bring it back.
 - Calls: the SIM must be in slot 1. Echo removal is off, so on loudspeaker the other side may hear itself. Windows recordings use the top microphone; the bottom one is used for calls on the earpiece.
@@ -145,8 +155,9 @@ These are test-signed files. Patched files are not official Qualcomm drivers. Wh
 |---|---|
 | `Source/QualcommGPU` | GPU patches (list, patcher script), our display and power code, test programs |
 | `Source/SoC` | Patch and build scripts of the Qualcomm SoC drivers |
-| `Source/Audio`, `Battery`, `Bluetooth`, `Haptics`, `Modem`, `Sensors`, `Touch` | Our own drivers |
+| `Source/Audio`, `Battery`, `Bluetooth`, `Flash`, `Haptics`, `Modem`, `NFC`, `Sensors`, `Touch` | Our own drivers |
 | `Source/CallWindow` | Our own app (not a driver): the call window with accept, mute, loudspeaker, keypad, hold and end call. Built on the phone with `build.cmd` |
+| `Source/Flashlight` | Our own app: flashlight with brightness. Built on the phone with `build.cmd` |
 | `Source/GPU`, `Source/Buttons` | Old drivers, no longer used |
 
 `Source/add_firmware.py` puts the firmware into the driver packages.

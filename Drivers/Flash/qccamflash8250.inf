@@ -1,0 +1,58 @@
+; Camera light of the Xiaomi Mi 10 as a Windows lamp. Our own driver, not made or supported by Qualcomm.
+[Version]
+Signature="$WINDOWS NT$"
+Class=Camera
+ClassGuid={ca3e7ab9-b4c3-4ae6-8251-579ef933890f}
+Provider=%Provider%
+DriverVer=12/29/2026,1.0.0.2
+CatalogFile=qccamflash8250.cat
+PnpLockdown=1
+
+[Manufacturer]
+%Provider%=Models,NTARM64
+
+[Models.NTARM64]
+%Device%=Install,ACPI\QCOM252A
+
+[DestinationDirs]
+Files=13
+
+[SourceDisksNames]
+1=%Disk%
+
+[SourceDisksFiles]
+qccamflash8250.sys=1
+
+[Install.NT]
+CopyFiles=Files
+
+[Files]
+qccamflash8250.sys
+
+[Install.NT.HW]
+AddReg=Security
+
+[Security]
+HKR,,DeviceCharacteristics,0x10001,0x100
+HKR,,Security,,"D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGWGX;;;WD)(A;;GRGWGX;;;AC)"
+
+[Install.NT.Services]
+AddService=qcFlash,0x2,Service
+
+[Service]
+DisplayName=%Device%
+ServiceType=1
+StartType=3
+ErrorControl=1
+ServiceBinary=%13%\qccamflash8250.sys
+
+[Install.NT.Wdf]
+KmdfService=qcFlash,Wdf
+
+[Wdf]
+KmdfLibraryVersion=1.31
+
+[Strings]
+Provider="UMI development"
+Device="Xiaomi Mi 10 Camera Flash Light (PM8150L)"
+Disk="Mi 10 Camera Flash Package"

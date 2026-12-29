@@ -24,7 +24,7 @@ for %%d in (qcscm qcabd qctree qcspmi qcpmic qcgpio qcpmicgpio qcgpi qci2c-ext q
   echo == SoC\%%d
   pnputil /add-driver "%D%\SoC\%%d\*.inf" /install
 )
-for %%d in (WLAN Bluetooth Touch Haptics Battery Audio Sensors GPU) do (
+for %%d in (WLAN Bluetooth Touch Haptics Battery Audio Sensors NFC Flash GPU) do (
   echo == %%d
   pnputil /add-driver "%D%\%%d\*.inf" /install
 )

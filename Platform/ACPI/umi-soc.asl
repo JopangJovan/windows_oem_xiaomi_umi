@@ -1,10 +1,12 @@
-/* Mi 10 connections for Qualcomm's bus drivers. The unit numbers (10, 5) are the ones the Kona INF of qci2c has settings for; the hardware behind them is the Mi 10's.
+/* Mi 10 connections for Qualcomm's bus drivers. The unit numbers (10, 5, 2) are the ones the Kona INF of qci2c has settings for; the hardware behind them is the Mi 10's.
  * Connections of the reference board that the phone does not use are hidden: qci2c would touch hardware without clocks and hang the CPU (seen on the Pad 6). */
 DefinitionBlock ("", "SSDT", 2, "UMI", "SOCBUS  ", 0x00000002)
 {
     External (\_SB.PEP0, DeviceObj)
     External (\_SB.PSUB, StrObj)
     External (\_SB.GIO0, DeviceObj)
+    External (\_SB.PMIC, DeviceObj)
+    External (\_SB.SPMI, DeviceObj)
     External (\_SB.QGP1, DeviceObj)
     External (\_SB.I2C2, DeviceObj)
     External (\_SB.I2C4, DeviceObj)
@@ -56,6 +58,49 @@ DefinitionBlock ("", "SSDT", 2, "UMI", "SOCBUS  ", 0x00000002)
                 })
                 Return (RBUF)
             }
+        }
+        Device (IC02)   /* QUP0 SE1 = i2c@984000, GPIO 4/5: NFC chip SN100T at 0x28. Same data as I2C2 of the reference board, but a name PEP0 does not know */
+        {
+            Name (_HID, "QCOM2511")
+            Alias (\_SB.PSUB, _SUB)
+            Name (_UID, 0x02)
+            Name (_DEP, Package () { \_SB.PEP0 })
+            Name (_CCA, Zero)
+            Method (_CRS, 0, NotSerialized)
+            {
+                Name (RBUF, ResourceTemplate ()
+                {
+                    Memory32Fixed (ReadWrite, 0x00984000, 0x00004000)
+                    Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive) { 0x27A }
+                })
+                Return (RBUF)
+            }
+        }
+        Device (UNFC)   /* NFC: umi-nfc */
+        {
+            Name (_HID, "UMI000B")
+            Name (_UID, Zero)
+            Name (_DEP, Package () { \_SB.GIO0, \_SB.IC02 })
+            Name (_CRS, ResourceTemplate ()
+            {
+                I2cSerialBusV2 (0x0028, ControllerInitiated, 0x00061A80, AddressingMode7Bit, "\\_SB.IC02", 0x00, ResourceConsumer, , Exclusive)
+                GpioInt (Level, ActiveHigh, Exclusive, PullDown, 0, "\\_SB.GIO0", 0, ResourceConsumer) { 111 }
+                GpioIo (Exclusive, PullNone, 0, 0, IoRestrictionOutputOnly, "\\_SB.GIO0", 0, ResourceConsumer) { 83 }    /* chip on, active high */
+                GpioIo (Exclusive, PullNone, 0, 0, IoRestrictionOutputOnly, "\\_SB.GIO0", 0, ResourceConsumer) { 110 }   /* firmware update mode, stays low */
+            })
+        }
+        Device (FLSH)   /* camera light on the PM8150L: qccamflash8250 */
+        {
+            Name (_HID, "QCOM252A")
+            Alias (\_SB.PSUB, _SUB)
+            Name (_UID, Zero)
+            Name (_DEP, Package () { \_SB.SPMI, \_SB.PMIC })
+            Name (_CRS, Buffer ()   /* connection to one PMIC block, same form as in ADC1: slave 5, 0xd300 */
+            {
+                0x8E, 0x13, 0x00, 0x01, 0x00, 0xC1, 0x02, 0x05, 0xD3, 0x01, 0x00, 0x00,
+                0x5C, 0x5F, 0x53, 0x42, 0x2E, 0x53, 0x50, 0x4D, 0x49, 0x00,   /* "\_SB.SPMI" */
+                0x79, 0x00
+            })
         }
         Device (UTCH)   /* touchscreen: umi-touch */
         {

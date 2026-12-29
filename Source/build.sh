@@ -1,6 +1,6 @@
 #!/bin/bash
 # Builds signed driver packages (KMDF 1.31). Run inside the umi-woa-dev container with the workspace at /ws:
-#   bash /ws/windows_oem_xiaomi_umi/Source/build.sh all            (or: audio battery bluetooth buttons haptics modem mbb sensors touch)
+#   bash /ws/windows_oem_xiaomi_umi/Source/build.sh all            (or: audio battery bluetooth buttons flash haptics modem mbb nfc sensors touch)
 # Result: Source/<Name>/out. ULTRA_TEST=1 adds the ultrasound test commands to the audio driver (never for a release).
 # Not built here: the GPU package (QualcommGPU/build), the power driver (SoC/qcpep/build.sh) and the NPU test (NPU/).
 set -eo pipefail
@@ -73,8 +73,8 @@ package() {
     cd "$SRC/$folder/out"
     cp "../$inf.inf" .
     [ -z "$4" ] || read -ra firmware <<<"$(python3 "$SRC/add_firmware.py" "$inf.inf" "$FIRMWARE/$4" "$5" | tr '\n' ' ')"
-    files=(*.inf *.sys)
-    for extra in *.bin *.tlv; do [ -e "$extra" ] && files+=("$extra"); done
+    files=(*.inf)
+    for extra in *.sys *.dll *.bin *.tlv; do [ -e "$extra" ] && files+=("$extra"); done
     bash /ws/tools/generate-cat-file/gencat.sh -o "$TMP/$inf.cat" -h "$id" -O _v100_ARM64 -A 2:10.0 \
         "${files[@]}" "${firmware[@]}" >/dev/null
     sign "$TMP/$inf.cat" "$inf.cat"
@@ -113,6 +113,12 @@ build_buttons() {
     package Buttons umi-buttons 'ACPI\UMI0004'
 }
 
+build_flash() {
+    clean Flash
+    driver Flash qccamflash8250 FxDriverEntry qccamflash8250.c ""
+    package Flash qccamflash8250 'ACPI\QCOM252A'
+}
+
 build_haptics() {
     clean Haptics
     driver Haptics umi-haptics FxDriverEntry umi_haptics.c "mshwnclxstub vhfkm"
@@ -143,6 +149,32 @@ build_mbb() { # second package of the folder Modem
     rm "$SRC"/Modem/mbb/qcmbbqmi.*
 }
 
+build_nfc() { # user-mode driver (UMDF 2.31), without the C runtime
+    local um=/opt/sdk/c/Include/10.0.26100.0/um umlib=/opt/sdk-arm64/c/um/arm64
+    clean NFC
+    cd "$SRC/NFC"
+    # header names in any upper/lower case, only for this driver
+    python3 - "$TMP/case.yaml" /opt/wdk/c/Include/wdf/umdf/2.31 /opt/wdk/c/Include/10.0.26100.0/um/nfc/1.0 "$um" "$SHARED" <<'PY'
+import json, os, sys
+dirs = [{'name': d, 'type': 'directory', 'contents': [{'name': f, 'type': 'file', 'external-contents': os.path.join(d, f)}
+         for f in os.listdir(d) if f.lower().endswith(('.h', '.inl'))]} for d in sys.argv[2:]]
+json.dump({'version': 0, 'case-sensitive': 'false', 'roots': dirs}, open(sys.argv[1], 'w'))
+PY
+    clang -ivfsoverlay "$TMP/case.yaml" --target=aarch64-pc-windows-msvc -fms-extensions -fms-compatibility -fms-compatibility-version=19.30 -O2 \
+        -ffreestanding -fno-builtin -fno-stack-protector -Wno-everything -Wincompatible-pointer-types -Wimplicit-function-declaration -Wuninitialized \
+        -DUMDF_VERSION_MAJOR=2 -DUMDF_VERSION_MINOR=31 -DUMDF_MINIMUM_VERSION_REQUIRED=31 -DUMDF_DRIVER -D_ARM64_ -DUNICODE \
+        -D_UNICODE -DNTDDI_VERSION=0x0A00000B -D_WIN32_WINNT=0x0A00 -DWIN32_LEAN_AND_MEAN \
+        -I "$TMP/inc" -I /opt/wdk/c/Include/wdf/umdf/2.31 -I /opt/wdk/c/Include/10.0.26100.0/um/nfc/1.0 \
+        -I /opt/wdk/c/Include/10.0.26100.0/um -I "$um" -I "$SHARED" -I "$KM/crt" \
+        -c NxpNfcClientDriver.c -o "$TMP/nfc.obj"
+    lld-link /dll /machine:arm64 /subsystem:windows,10.00 /nodefaultlib /dynamicbase /nxcompat /entry:DllMain \
+        /export:FxDriverEntryUm /out:"$TMP/NxpNfcClientDriver.dll" "$TMP/nfc.obj" \
+        /opt/wdk/c/Lib/wdf/umdf/ARM64/2.31/WdfDriverStubUm.lib /opt/wdk/c/Lib/10.0.26100.0/um/ARM64/nfc/1.0/nfccxstub.lib \
+        "$umlib/kernel32.Lib" "$umlib/ntdll.lib" "$umlib/OneCoreUAP.Lib"
+    sign "$TMP/NxpNfcClientDriver.dll" out/NxpNfcClientDriver.dll
+    package NFC NxpNfcClientDriver 'ACPI\UMI000B'
+}
+
 build_sensors() {
     clean Sensors
     driver Sensors umi-sensors FxDriverEntry \
@@ -156,7 +188,7 @@ build_touch() {
     package Touch umi-touch 'ACPI\UMI0003'
 }
 
-ALL="audio battery bluetooth buttons haptics modem mbb sensors touch"
+ALL="audio battery bluetooth buttons flash haptics modem mbb nfc sensors touch"
 [ $# -gt 0 ] || { sed -n '2,5p' "$0"; exit 1; }
 [ "$1" != all ] || set -- $ALL
 trap 'rm -rf "$TMP"' EXIT
