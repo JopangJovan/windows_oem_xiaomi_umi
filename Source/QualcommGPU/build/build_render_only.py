@@ -344,11 +344,12 @@ if (
             )  # ldr w9,[x22,#8] ; add w9,w9,#1 ; str w9,[x8,#0x10]
         if (
             '--hwenc' in sys.argv
-        ):  # starting an encoder asks to move its buffers into protected memory (0x312710); this phone's secure world refuses, the driver passes the error to Windows and Windows stops (0x10E).
-            # The video bridge gives these buffers to Android's firmware, which needs no protected memory, so the refusal is only logged.
-            assert struct.unpack_from('<I', d, g(0x312A9C))[0] == 0x2A1303E0
-            struct.pack_into('<I', d, g(0x312A9C), 0x52800000)
-            print('[+] encoder: a refused protected-memory move is not an error')
+        ):  # starting an encoder asks the secure world to move its buffers into protected memory (function at 0x312710, call at 0x3129DC). This phone always refuses, and the refusal was Windows stop 0x10E.
+            # The video bridge gives these buffers to Android's firmware, which needs no protected memory, so the secure world is not asked at all: the function leaves as it does for 0 pages, with success.
+            # (Ignoring the error afterwards was not enough: the phone hung or reset after such calls, one stop 0x101 = a core that answers no more.)
+            assert struct.unpack_from('<I', d, g(0x312840))[0] == 0x340012ED, hex(struct.unpack_from('<I', d, g(0x312840))[0])  # cbz w13, out
+            struct.pack_into('<I', d, g(0x312840), 0x14000097)  # b out
+            print('[+] encoder: the secure world is not asked for protected memory')
         for rva, old, new in (
             (0x38A4C0, 0x36787C28, 0xD503201F),
             (0x38A4C8, 0xB8696AC9, 0x52800809),
@@ -742,11 +743,13 @@ if DISPLAY:  # shader compiler for 64-bit programs (arm64 + arm64ec copies, used
     shutil.copyfile('/tmp/ucc.signed.dll', O / n)
     print('[+] shader compiler:', len(CC), 'patches')
 # hardware H.264 encoder plugin: its copy of a plain-memory picture ignores the surface layout the video firmware needs (rows of 1536 bytes, colour part after 736 rows). Only with --hwenc.
-MFT_ = 'qcvidencarm64xmfth2648280.dll'
-shutil.copy2(A / 'pkg' / MFT_, O / MFT_)
-if '--hwenc' in sys.argv:
+for MFT_, ARCH_ in [(f'qcvidenc{a}mfth{c}8280.dll', t) for c in ('264', 'evc') for a, t in (('arm64x', 'aarch64'), ('x86', 'i686'), ('', 'thumbv7'))]:
+    shutil.copy2(A / 'pkg' / MFT_, O / MFT_)
+    if '--hwenc' not in sys.argv:
+        continue
     V_ = R / 'gpu-port/vidbridge'
-    subprocess.run(['clang', '--target=aarch64-pc-windows-msvc', '-c', str(V_ / 'mftcopy.s'), '-o', '/tmp/mftcopy.obj'], check=True)
+    S_ = {'aarch64': 'mftcopy.s', 'i686': 'mftcopy-x86.s', 'thumbv7': 'mftcopy-arm32.s'}[ARCH_]
+    subprocess.run(['clang', f'--target={ARCH_}-pc-windows-msvc', '-c', str(V_ / S_), '-o', '/tmp/mftcopy.obj'], check=True)
     subprocess.run([sys.executable, str(V_ / 'patch-mftenc.py'), str(A / 'pkg' / MFT_), '/tmp/m.dll', '/tmp/mftcopy.obj'], check=True)
     pm_ = pefile.PE(data=Path('/tmp/m.dll').read_bytes(), fast_load=True)
     m_ = bytearray(Path('/tmp/m.dll').read_bytes())
@@ -755,7 +758,7 @@ if '--hwenc' in sys.argv:
     Path('/tmp/m.signed.dll').unlink(missing_ok=True)
     subprocess.run(['osslsigncode', 'sign', *C, '-in', '/tmp/m.dll', '-out', '/tmp/m.signed.dll'], check=True)
     shutil.copyfile('/tmp/m.signed.dll', O / MFT_)
-    print('[+] H.264 encoder: picture copy for plain-memory input')
+    print('[+] encoder plugin patched:', MFT_)
 # video firmware: this phone's own signed image (modem partition, joined by gpu-port/firmware/join_mdt.py); the 8280 one is not signed for it. Without --video the stock file stays (unused).
 shutil.copy2(
     R / 'gpu-port/firmware/venus-umi/venus.mbn' if '--video' in sys.argv else A / 'pkg/qcvss8280.mbn',
@@ -791,11 +794,11 @@ for k_ in (
 ):  # the name shown by Windows (chosen by the user)
     t, n_ = re.subn(rf'(?m)^({k_}[ \t]*=[ \t]*)"[^"\r\n]*"', r'\1"Qualcomm(R) Adreno(TM) 650 Mobile GPU"', t)
     assert n_ == 1, (k_, n_)
-if '--video' in sys.argv:  # without --hwenc no hardware encoder is offered; with it only H.264 for 64-bit programs, the one that is patched and tested
+if '--video' in sys.argv:  # without --hwenc no hardware encoder is offered; with it all six (their plugins are patched above)
     G264_, G265_ = '7790ee16-08e3-426d-aada-f96774308ea1', '5aaffe75-4ea4-424c-89e3-4a1e3f9a570d'
     off_ = [('', G264_), ('', G265_), ('WowAA32Node\\', G264_), ('WowAA32Node\\', G265_), ('Wow6432Node\\', G264_), ('Wow6432Node\\', G265_)]
     if '--hwenc' in sys.argv:
-        off_.remove(('', G264_))
+        off_ = []  # all six are patched: H.264 and H.265 for 64-bit, x86 and ARM32 programs
 
     def drop_(l):
         k_ = l.lower().replace(' ', '')
@@ -804,25 +807,26 @@ if '--video' in sys.argv:  # without --hwenc no hardware encoder is offered; wit
         v_ = next((v for v in ('wowaa32node\\', 'wow6432node\\') if v in k_), '')
         return any(v_ == v.lower() and g in k_ for v, g in off_)
 
-    L_ = t.splitlines(keepends=True)
-    keep_ = [l for l in L_ if not drop_(l)]
-    assert len(L_) - len(keep_) == 6 * len(off_), (len(L_) - len(keep_), len(off_))
-    t = ''.join(keep_)
-    t, n_ = re.subn(
-        r'(?m)^(AddReg[ \t]*=[^\r\n]*QCDX_MftRegistration[^\r\n]*)(\r?\n)', r'\1\2DelReg       = QCDX_NoHwEncoders\2', t
-    )
-    assert n_ == 3, n_
-    t = t.replace(
-        '[QCDX_MftRegistration]',
-        '[QCDX_NoHwEncoders]\r\n'
-        + ''.join(
-            f'HKLM, SOFTWARE\\Classes\\{v}MediaFoundation\\Transforms\\{c_}{g}\r\n'
-            for v, g in off_
-            for c_ in ('Categories\\f79eac7d-e545-4387-bdee-d647d7bde42a\\', '')
+    if off_:
+        L_ = t.splitlines(keepends=True)
+        keep_ = [l for l in L_ if not drop_(l)]
+        assert len(L_) - len(keep_) == 6 * len(off_), (len(L_) - len(keep_), len(off_))
+        t = ''.join(keep_)
+        t, n_ = re.subn(
+            r'(?m)^(AddReg[ \t]*=[^\r\n]*QCDX_MftRegistration[^\r\n]*)(\r?\n)', r'\1\2DelReg       = QCDX_NoHwEncoders\2', t
         )
-        + '\r\n[QCDX_MftRegistration]',
-        1,
-    )
+        assert n_ == 3, n_
+        t = t.replace(
+            '[QCDX_MftRegistration]',
+            '[QCDX_NoHwEncoders]\r\n'
+            + ''.join(
+                f'HKLM, SOFTWARE\\Classes\\{v}MediaFoundation\\Transforms\\{c_}{g}\r\n'
+                for v, g in off_
+                for c_ in ('Categories\\f79eac7d-e545-4387-bdee-d647d7bde42a\\', '')
+            )
+            + '\r\n[QCDX_MftRegistration]',
+            1,
+        )
     print('[+] hardware encoders not offered:', len(off_), 'of 6')
 if (
     '--merged' in sys.argv

@@ -37,7 +37,7 @@ typedef struct {
         Qd[64], Sp[16], SpN, W, H, Dpb[64], DpbSize, Ib[3][2], Tag, EndSeq, HdrVa, HdrN, Mbaff, FieldIdx;
     PUCHAR volatile Hdr;
     UCHAR Last[0x1400];
-    BOOLEAN Enc; /* encoder session (H.264) */
+    BOOLEAN Enc; /* encoder session (H.264, H.265) */
 } VBS; /* Ib: 0 persist (motion), 1 line buffers, 2 bin */
 
 enum { VB_FRAME, VB_INIT, VB_CLOSE, VB_EOS }; /* VB_EOS: encoder, "all pictures given" */
@@ -96,7 +96,7 @@ static struct {
 #define VB_NOTE(...) ((void)0)
 #endif
 #define VB_RR(b, o) READ_REGISTER_ULONG((PULONG)((b) + (o)))
-static ULONG VbNotes; /* the first messages after a start go into the log */
+static ULONG VbNotes, VbPics; /* the first messages and pictures after a start or a new encoder go into the log */
 #define VB_SAY(way, p)                                                                                \
     do {                                                                                              \
         if (VbNotes < 90) {                                                                           \
@@ -540,6 +540,14 @@ static VOID VbRps(VBB *b, const ULONG *p, ULONG idx)
         used[s] = (used[s] & ~(1u << k)) | u << k;
         ++c[s];
     }
+    /* A picture without references (the first one) says nothing about the sets. Phone encoders keep one set, "the
+     * picture before", in the header: write that, so the header does not change at the second picture, which the
+     * firmware does not take (everything after the first picture came out green). */
+    if (!c[0] && !c[1]) {
+        n[0][0] = -1;
+        used[0] = 1;
+        c[0] = 1;
+    }
     if (idx)
         VbU(b, 1, 0);
     VbUe(b, (ULONG)c[0]);
@@ -828,7 +836,8 @@ static VOID VbEncSay(const VBF *f, const ULONG *p) /* p = Android's "output fill
     r[6] = f->P[12]; /* the output buffer: Qualcomm's encoder library finds its picture by this */
     r[8] = f->P[3];
     r[9] = f->P[4];
-    r[11] = f->P[12];
+    r[10] = f->P[3]; /* the picture's time (100 ns units), high and low: the library takes the output sample's time from here */
+    r[11] = f->P[4];
     r[14] = f->P[14];
     r[12] = f->P[7]; /* the input picture, which the library now takes back: its address, and a length that is not 0 */
     r[13] = (f->P[8] - f->P[7]) * 3 / 2;
@@ -938,6 +947,7 @@ static VOID VbEncStart(VBS *s)
     VbProp(id, 0x1017, 1, 4, 0, 0);
     VbCmd(0x211001, id, 0, NULL);
     s->St = VB_WAIT;
+    VB_NOTE("encoder session %u: %u words of settings sent", id, VB.CfgN);
 }
 
 static VOID VbEncFeed(VBF *f)
@@ -997,9 +1007,8 @@ static VOID VbPump(VOID)
             ULONG w = f->P[5], h = f->P[6], uv = f->P[8] - f->P[7];
             BOOLEAN bad = !w || !h || w > 4096 || h > 4096 || f->P[8] <= f->P[7] || uv < w * h ||
                           uv > ((w + 511) & ~511u) * ((h + 511) & ~511u);
-            static ULONG noted;
-            if (noted < 24 || bad && noted < 64) {
-                ++noted;
+            if (VbPics < 24 || bad && VbPics < 64) {
+                ++VbPics;
                 VB_NOTE("encoder picture %s: %ux%u y=%x colour=+%x out=%x len=%x", bad ? "REFUSED" : "in", w, h,
                         f->P[7], uv, f->P[12], f->P[11]);
             }
@@ -1182,7 +1191,7 @@ static ULONG VbWrite(PULONG q, PULONG buf, PULONG p, PULONG kick)
     if (p[1] == 0x10005 && p[2] == 1 && p[3] == 1 && n == 6)
         p[4] = 0x3F; /* development: the firmware logs everything */
 #endif
-    if (p[1] == 0x10007 && p[3] == 0x101 && p[4] == 2) {
+    if (p[1] == 0x10007 && p[3] == 0x101 && (p[4] == 2 || p[4] == 0x2000)) {
         for (ULONG k = 0; k < VB_SES; ++k)
             if (VB.S[k].St == VB_FREE) {
                 s = &VB.S[k];
@@ -1191,6 +1200,8 @@ static ULONG VbWrite(PULONG q, PULONG buf, PULONG p, PULONG kick)
                 s->Sid = p[2];
                 s->Codec = p[4];
                 s->Enc = TRUE;
+                VbNotes = VbPics = 0;
+                VB_NOTE("encoder session %u opens", p[2]);
                 VB.CfgN = 0;
                 VbNew(s, VB_INIT);
                 mine = TRUE;

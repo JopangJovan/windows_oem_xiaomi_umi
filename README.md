@@ -67,6 +67,8 @@ Everything in `Drivers/` is the exact set that runs on the phone (2026-12-29).
 | 📲 Brightness control  |       | ✅ |
 | 🎆 X64 simulation      |       | ✅ |
 | 🎆 32-bit programs     |                                                | ✅ |
+| 🎞️ Video decoding     |                                                | ✅ |
+| 🎥 Video encoding     |                                                | ✅ |
 
 #### ✨ Mi 10 specials
 
