@@ -42,7 +42,7 @@ for n, new, cnt in (
         'base' in n
     ):  # GPU speed steps: the A690 table (690..270 MHz, start step 6 = 410 MHz) becomes this phone's (A650 speed bin 0: kona-v2-gpu.dtsi). Voltage levels are the
         # kernel's (NOM 256, SVS_L2 224, SVS_L1 192, SVS_L0 144, SVS 128, LOW_SVS 64); 560 and 465 only fill the two spare steps at the level of the next higher real one.
-        # Nothing on this phone changes the step at run time yet (that request goes to the platform's PEP), so the start step is the running step: full speed, bandwidth step 3.
+        # Bandwidth: always step 3.
         import struct as _s
 
         b = bytearray(b)
@@ -62,9 +62,12 @@ for n, new, cnt in (
             400: (128, W_),
             305: (64, W_),
         }
-        # The driver asks for "at least ~405 MHz" and gets the slowest step that has it (measured: 410 with the old table, 441.6 with the full A650 one), so everything above that is 587 (1 kHz apart: steps must differ).
-        lad = {k: [587 - i_ / 1000 for i_ in range(k - 2)] + [400, 305] for k in range(3, 10)}
-        hz.update({m: (256, V) for l in lad.values() for m in l[:-2]})
+        # At the start the driver takes the slowest step above about 405 MHz (441.6). SpeedThread in umi-display.c then chooses the step by load. Spare steps are
+        # filled at the top, 1 kHz apart, because steps must differ.
+        real = [525, 490, 441.6, 400, 305]
+        short = {3: [441.6, 305], 4: [490, 400, 305], 5: [525, 490, 400, 305]}
+        lad = {k: [587 - i_ / 1000 for i_ in range(max(k - 5, 1))] + short.get(k, real) for k in range(3, 10)}
+        hz.update({m: (256, V) for l in lad.values() for m in l if m > 560})
         if '--mhz' in sys.argv:  # test build: every step at this speed (1 kHz apart), voltage as for 587
             M_ = float(sys.argv[sys.argv.index('--mhz') + 1])
             lad = {k: [M_ - i_ / 1000 for i_ in range(k)] for k in lad}
@@ -340,11 +343,12 @@ if (
                 '[+] D3D12 video: size of the extra picture buffer + 1'
             )  # ldr w9,[x22,#8] ; add w9,w9,#1 ; str w9,[x8,#0x10]
         if (
-            '--memdiag' in sys.argv
-        ):  # TEST ONLY, never for daily use: a failed protected-memory hand-over (0x312710) is logged but not reported to Windows, so the error code can be read afterwards
+            '--hwenc' in sys.argv
+        ):  # starting an encoder asks to move its buffers into protected memory (0x312710); this phone's secure world refuses, the driver passes the error to Windows and Windows stops (0x10E).
+            # The video bridge gives these buffers to Android's firmware, which needs no protected memory, so the refusal is only logged.
             assert struct.unpack_from('<I', d, g(0x312A9C))[0] == 0x2A1303E0
             struct.pack_into('<I', d, g(0x312A9C), 0x52800000)
-            print('[+] TEST: protected-memory errors only logged')
+            print('[+] encoder: a refused protected-memory move is not an error')
         for rva, old, new in (
             (0x38A4C0, 0x36787C28, 0xD503201F),
             (0x38A4C8, 0xB8696AC9, 0x52800809),
@@ -737,6 +741,21 @@ if DISPLAY:  # shader compiler for 64-bit programs (arm64 + arm64ec copies, used
     subprocess.run(['osslsigncode', 'sign', *C, '-in', '/tmp/ucc.dll', '-out', '/tmp/ucc.signed.dll'], check=True)
     shutil.copyfile('/tmp/ucc.signed.dll', O / n)
     print('[+] shader compiler:', len(CC), 'patches')
+# hardware H.264 encoder plugin: its copy of a plain-memory picture ignores the surface layout the video firmware needs (rows of 1536 bytes, colour part after 736 rows). Only with --hwenc.
+MFT_ = 'qcvidencarm64xmfth2648280.dll'
+shutil.copy2(A / 'pkg' / MFT_, O / MFT_)
+if '--hwenc' in sys.argv:
+    V_ = R / 'gpu-port/vidbridge'
+    subprocess.run(['clang', '--target=aarch64-pc-windows-msvc', '-c', str(V_ / 'mftcopy.s'), '-o', '/tmp/mftcopy.obj'], check=True)
+    subprocess.run([sys.executable, str(V_ / 'patch-mftenc.py'), str(A / 'pkg' / MFT_), '/tmp/m.dll', '/tmp/mftcopy.obj'], check=True)
+    pm_ = pefile.PE(data=Path('/tmp/m.dll').read_bytes(), fast_load=True)
+    m_ = bytearray(Path('/tmp/m.dll').read_bytes())
+    struct.pack_into('<I', m_, pm_.OPTIONAL_HEADER.get_file_offset() + 64, pm_.generate_checksum())
+    Path('/tmp/m.dll').write_bytes(m_)
+    Path('/tmp/m.signed.dll').unlink(missing_ok=True)
+    subprocess.run(['osslsigncode', 'sign', *C, '-in', '/tmp/m.dll', '-out', '/tmp/m.signed.dll'], check=True)
+    shutil.copyfile('/tmp/m.signed.dll', O / MFT_)
+    print('[+] H.264 encoder: picture copy for plain-memory input')
 # video firmware: this phone's own signed image (modem partition, joined by gpu-port/firmware/join_mdt.py); the 8280 one is not signed for it. Without --video the stock file stays (unused).
 shutil.copy2(
     R / 'gpu-port/firmware/venus-umi/venus.mbn' if '--video' in sys.argv else A / 'pkg/qcvss8280.mbn',
@@ -772,17 +791,22 @@ for k_ in (
 ):  # the name shown by Windows (chosen by the user)
     t, n_ = re.subn(rf'(?m)^({k_}[ \t]*=[ \t]*)"[^"\r\n]*"', r'\1"Qualcomm(R) Adreno(TM) 650 Mobile GPU"', t)
     assert n_ == 1, (k_, n_)
-if (
-    '--video' in sys.argv and '--hwenc' not in sys.argv
-):  # hardware encoders not offered: the phone's video firmware crashes when one starts (boots #214, #215, #217); --hwenc registers them for tests
-    G_ = ('7790ee16-08e3-426d-aada-f96774308ea1', '5aaffe75-4ea4-424c-89e3-4a1e3f9a570d')
+if '--video' in sys.argv:  # without --hwenc no hardware encoder is offered; with it only H.264 for 64-bit programs, the one that is patched and tested
+    G264_, G265_ = '7790ee16-08e3-426d-aada-f96774308ea1', '5aaffe75-4ea4-424c-89e3-4a1e3f9a570d'
+    off_ = [('', G264_), ('', G265_), ('WowAA32Node\\', G264_), ('WowAA32Node\\', G265_), ('Wow6432Node\\', G264_), ('Wow6432Node\\', G265_)]
+    if '--hwenc' in sys.argv:
+        off_.remove(('', G264_))
+
+    def drop_(l):
+        k_ = l.lower().replace(' ', '')
+        if not (k_.startswith('hklm') and 'mediafoundation\\transforms' in k_):
+            return False
+        v_ = next((v for v in ('wowaa32node\\', 'wow6432node\\') if v in k_), '')
+        return any(v_ == v.lower() and g in k_ for v, g in off_)
+
     L_ = t.splitlines(keepends=True)
-    keep_ = [
-        l
-        for l in L_
-        if not (l.startswith('HKLM') and 'MediaFoundation\\Transforms' in l and any(g in l.lower() for g in G_))
-    ]
-    assert len(L_) - len(keep_) == 36, len(L_) - len(keep_)
+    keep_ = [l for l in L_ if not drop_(l)]
+    assert len(L_) - len(keep_) == 6 * len(off_), (len(L_) - len(keep_), len(off_))
     t = ''.join(keep_)
     t, n_ = re.subn(
         r'(?m)^(AddReg[ \t]*=[^\r\n]*QCDX_MftRegistration[^\r\n]*)(\r?\n)', r'\1\2DelReg       = QCDX_NoHwEncoders\2', t
@@ -793,14 +817,13 @@ if (
         '[QCDX_NoHwEncoders]\r\n'
         + ''.join(
             f'HKLM, SOFTWARE\\Classes\\{v}MediaFoundation\\Transforms\\{c_}{g}\r\n'
-            for v in ('', 'WowAA32Node\\', 'Wow6432Node\\')
+            for v, g in off_
             for c_ in ('Categories\\f79eac7d-e545-4387-bdee-d647d7bde42a\\', '')
-            for g in G_
         )
         + '\r\n[QCDX_MftRegistration]',
         1,
     )
-    print('[+] hardware encoders not offered')
+    print('[+] hardware encoders not offered:', len(off_), 'of 6')
 if (
     '--merged' in sys.argv
 ):  # settings that used to be made by hand on the phone: start guard value, and the GPU security firmware that the driver reads from System32\\drivers
@@ -825,18 +848,26 @@ if (
     once('[SourceDisksFiles]\r\n', '[SourceDisksFiles]\r\n' + ''.join(f'{z} = 0,,\r\n' for z in Z))
     t = (
         t.rstrip()
-        + '\r\n\r\n[QCDX_UmiService]\r\nHKR,, UmiAutoStart, %REG_DWORD%, 1\r\n\r\n[QCDX.Files.Zap]\r\n'
+        + '\r\n\r\n[QCDX_UmiService]\r\nHKR,, UmiFailedStarts, %REG_DWORD%, 0\r\n\r\n[QCDX.Files.Zap]\r\n'
         + ''.join(z + '\r\n' for z in Z)
     )
-# 32-bit programs: Windows only loads a 32-bit GPU driver that is listed here. The 32-bit copies were made for the Adreno 690 and send draws with
-# empty shaders to the 650, which stops the GPU (Microsoft Store is 32-bit ARM). A copy that is not adapted is therefore not listed: Windows then
-# draws these programs on the processor. An update must also remove the entries of older versions.
-WOW = {'UserModeDriverNameWow': '--wow-x86' in sys.argv, 'UserModeDriverNameWow2': '--wow-arm' in sys.argv}
-gone = [v for v, listed in WOW.items() if not listed]
-for v in gone:
-    t, n_ = re.subn(rf'(?m)^HKR,, {v},[^\r\n]*\r?\n', '', t)
-    assert n_ == 1, (v, n_)
-if gone:
+# 32-bit programs: Windows only loads a 32-bit GPU driver that is listed here. The copies made for the Adreno 690 send draws with empty shaders to the
+# 650, which stops the GPU. --wow adds the adapted D3D11 and D3D12 copies (wow32_650.py) and lists them; without it Windows draws these programs on the processor.
+# x86 programs get the CHPE copy (ARM64 instructions inside).
+if '--wow' in sys.argv:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import apply32
+
+    apply32.write(A / 'extracted', O, C)
+    for v, cpu in (('UserModeDriverNameWow', 'chpe'), ('UserModeDriverNameWow2', 'arm32')):
+        names = ', '.join(rf'%13%\\qcdx{d}{cpu}um8280.dll' for d in (11, 11, 12))
+        t, n_ = re.subn(rf'(?m)^HKR,, {v},[^\r\n]*', f'HKR,, {v}, %REG_MULTI_SZ%, <>, {names}', t)
+        assert n_ == 1, (v, n_)
+else:  # an update must also remove the entries of older versions
+    gone = ('UserModeDriverNameWow', 'UserModeDriverNameWow2')
+    for v in gone:
+        t, n_ = re.subn(rf'(?m)^HKR,, {v},[^\r\n]*\r?\n', '', t)
+        assert n_ == 1, (v, n_)
     t, n_ = re.subn(
         r'(?m)^(AddReg[ \t]*=[^\r\n]*QCDX_SoftwareDeviceSettings[^\r\n]*)(\r?\n)', r'\1\2DelReg       = QCDX_No32BitDriver\2', t
     )

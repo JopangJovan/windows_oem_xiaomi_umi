@@ -66,12 +66,13 @@ Everything in `Drivers/` is the exact set that runs on the phone (2026-12-29).
 |:----------------------|:------|:------:|
 | 📲 Brightness control  |       | ✅ |
 | 🎆 X64 simulation      |       | ✅ |
+| 🎆 32-bit programs     |                                                | ✅ |
 
 #### ✨ Mi 10 specials
 
 | Feature                     | Notes                                            | Status |
 |:----------------------------|:-------------------------------------------------|:------:|
-| 🧠 NPU (Hexagon 698)         | Runs our test programs, no driver to install yet | ⚠️ |
+| 🧠 NPU (Hexagon 698)         | Runs programs made for it (`Source/NPU/npu.h`). Windows' own AI functions cannot use it | ⚠️ |
 | 🖥️ 90 Hz AMOLED             |                                                  | ✅ |
 | 🎮 DirectX 12                |                                                  | ✅ |
 | 🌈 HDR                       |                                                  | ❌ |
@@ -79,7 +80,7 @@ Everything in `Drivers/` is the exact set that runs on the phone (2026-12-29).
 | ⚡ USB-PD fast charging      | Works at 5 V, 9 V is untested                    | ⚠️ |
 | 🔋 Wireless charging         | Under 2 W so far, the battery still drains       | ⚠️ |
 | 🔄 Reverse wireless charging |                                                  | ❌ |
-| 📺 IR blaster                | Sends codes, not tried on a device yet           | ⚠️ |
+| 📺 IR blaster                |                                                  | ✅ |
 
 The GPU driver (`Drivers/GPU`) is Qualcomm's Adreno 690 driver, patched for the Adreno 650, with our own display code in the same file.
 
@@ -116,6 +117,12 @@ The GPU driver (`Drivers/GPU`) is Qualcomm's Adreno 690 driver, patched for the 
 | `Infrared` | `irspi`: infrared transmitter on the SPI bus, with the interface of Microsoft's `irclass_ioctl.h` | **Our own driver**, the counterpart of Android's `ir-spi` |
 | `Flash` | `qccamflash8250`: the rear light as a Windows lamp, for every program that uses `Windows.Devices.Lights.Lamp` | **Our own driver**, not made or supported by Qualcomm |
 
+### NPU (`Drivers/NPU`)
+
+| Folder | What it is | Changed? |
+|---|---|---|
+| `NPU` | `qcadsprpc`: starts the compute DSP (Hexagon 698) and passes calls to it, the job of Android's `adsprpc` | **Our own driver**, not made or supported by Qualcomm. The DSP firmware inside is Qualcomm's, from Xiaomi's Android |
+
 These are test-signed files. Patched files are not official Qualcomm drivers. What was changed, instruction by instruction: [GPU](Source/QualcommGPU/patcher/PATCHES.md), and the scripts in `Source/SoC`.
 
 ## Before you install
@@ -133,19 +140,16 @@ These are test-signed files. Patched files are not official Qualcomm drivers. Wh
   - Later, never install or update these packages while the modem runs, the phone can reset. Delete `umi-modem.on` and restart first.
 
 - **Flashlight (optional):** Windows 11 has no flashlight button of its own. Copy `Apps\Flashlight\Flashlight.exe` to `C:\Program Files\Flashlight`; for an icon next to the clock (one tap: on or off), put a shortcut to it with `/tray` into the startup folder (`shell:startup`).
-- **Remote control (optional):** copy the folder `Apps\Remote` to `C:\Program Files\Remote Control` and make a Start menu shortcut to `Remote.exe`. TVs, TV boxes, air conditioners, fans, lights and more, with a search that tries the codes one by one. The list here has the 221 remotes of [Flipper-IRDB](https://github.com/Lucaslhm/Flipper-IRDB) that are clearly under CC0. For the full list (2055 remotes) download Flipper-IRDB yourself and run `python3 -I Source/Remote/pack.py FLIPPER-IRDB-FOLDER remotes.dat`, then put `remotes.dat` next to `Remote.exe`. `Remote.exe "TVs\Samsung\AA-00721A" Power` sends one code without a window.
-- **GPU off after a crash:** if Windows crashes shortly after the start, the GPU driver stays off (no blur, slow). To switch it on again run `sc config QCDX start= demand` as administrator and restart.
+- **Remote control (optional):** copy the folder `Apps\Remote` to `C:\Program Files\Remote Control` and make a Start menu shortcut to `Remote.exe`. TVs, TV boxes, air conditioners, fans, lights and more, with a search that tries the codes one by one. 409 air conditioners have full control (power, temperature, mode, fan, swing): their codes in `ac.dat` come from [SmartIR](https://github.com/smartHomeHub/SmartIR) (MIT license, see `SmartIR-LICENSE.txt`). The list here has the 221 remotes of [Flipper-IRDB](https://github.com/Lucaslhm/Flipper-IRDB) that are clearly under CC0. For the full list (2055 remotes) download Flipper-IRDB yourself and run `python3 -I Source/Remote/pack.py FLIPPER-IRDB-FOLDER remotes.dat`, then put `remotes.dat` next to `Remote.exe`. `Remote.exe "TVs\Samsung\AA-00721A" Power` sends one code without a window.
+- **GPU off after two crashes:** if Windows crashes twice in a row shortly after the start, the GPU driver stays off for one start (no blur, slow), so that the phone can be repaired. The next restart tries it again
 
 ## Known limits
 
 - The camera light is a steady light only (at most 150 mA per LED), there is no flash for photos. NFC reads tags and cards; payments and card emulation are off.
-- The GPU always runs at 587 MHz, and a GPU hang ends in a blue screen.
-- After a restart within about 100 seconds of the start, the GPU stays off once: its driver only counts a start as good after 60 seconds. `sc config QCDX start= demand` and a restart bring it back.
-- Calls: the SIM must be in slot 1. Echo removal is off, so on loudspeaker the other side may hear itself. Windows recordings use the top microphone; the bottom one is used for calls on the earpiece.
-- At the ear the screen turns black and ignores touches, but the display itself stays on, because standby is not stable yet.
-- The modem is not switched off cleanly when Windows shuts down yet.
+- The GPU speed and voltage follow the load (305 to 587 MHz), but the GPU never switches off completely when idle.
+- Calls: the SIM must be in slot 1. Windows recordings use the top microphone; the bottom one is used for calls on the earpiece.
+- At the ear the screen turns black and ignores touches, but the display itself stays on, because long standby is still being tested.
 - Mobile data was tested with one operator on LTE (Indonesia, IPv4). 5G is shown as LTE. A SIM with a PIN is not tested.
-- 32-bit programs still get the unpatched Adreno 690 Direct3D files.
 - AV1 video is decoded by the CPU. There is no hardware encoding.
 - No TPM: it would have to run inside the phone's TrustZone, which only accepts firmware signed by Xiaomi, and Xiaomi's firmware has none.
 - Wireless charging gave at most 1.8 W in tests (6 V, 0.28 A), less than the phone uses with the screen on. Above that it stalled; a fix is being tested. More than about 4 W would need the protocol of the receiver chip, which is not done.
@@ -160,7 +164,7 @@ These are test-signed files. Patched files are not official Qualcomm drivers. Wh
 | `Source/Audio`, `Battery`, `Bluetooth`, `Flash`, `Haptics`, `Infrared`, `Modem`, `NFC`, `Sensors`, `Touch` | Our own drivers |
 | `Source/CallWindow` | Our own app (not a driver): the call window with accept, mute, loudspeaker, keypad, hold and end call. Built on the phone with `build.cmd` |
 | `Source/Flashlight` | Our own app: flashlight with brightness. Built on the phone with `build.cmd` |
-| `Source/Remote` | Our own app: remote control for the infrared transmitter. Built on the phone with `build.cmd`; `pack.py` makes the list of remotes, `not-cc0.txt` names the files left out here |
+| `Source/Remote` | Our own app: remote control for the infrared transmitter. Built on the phone with `build.cmd`; `pack.py` makes the list of remotes, `pack_ac.py` the air conditioners, `not-cc0.txt` names the files left out here |
 | `Source/GPU`, `Source/Buttons` | Old drivers, no longer used |
 
 `Source/add_firmware.py` puts the firmware into the driver packages.

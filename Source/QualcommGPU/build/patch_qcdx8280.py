@@ -90,8 +90,9 @@ SM8250_TIER2_RSCC_PDC_GMU = [
         "Tier 2 #2a: mov w8, #0 (SM8250 qcdxkm8250 0x2bc214 parity: RSCC awake in GmuInitRscc)",
     ),
     (0x35723C, 0x29563C, 0xB9400108, 0x14000004, "Tier 2 #2b: b 0x14035724c"),
-    (0x35731C, 0x29571C, 0x540001E0, 0xD503201F, "Tier 2 #3: nop (RSCC/PDC/GMU parity)"),
-    (0x35739C, 0x29579C, 0x54000D80, 0xD503201F, "Tier 2 #4: nop (RSCC/PDC/GMU parity)"),
+    # 0x35731C and 0x35739C stay as Qualcomm wrote them: chip 0x71 (A650) gets its own power sequencer program (EAAAE5A0...) and the power
+    # controller's program is left to the AOP firmware, as in qcdxkm8250 (0x2bc298, 0x2bc308) and Linux (a6xx_load_rsc_ucode, pdc_in_aop).
+    # With the program of the older chips the sequencer slept, but never woke up again: no GPU reset could succeed.
     (0x35755C, 0x29595C, 0xF9401669, 0x32010289, "Tier 2 #5: orr w9, w20, #0x80000000"),
     (0x357560, 0x295960, 0xB82A6934, 0xB82A6909, "Tier 2 #6: str w9, [x8, x10]"),
     (0x357A1C, 0x295E1C, 0x54000060, 0xD503201F, "Tier 2 #7: nop (RSCC/PDC/GMU parity)"),
@@ -196,7 +197,10 @@ SM8250_TIER4_MMIO_NOPS = [
         0xD503201F,
         "Tier 4 #2: nop (skip SC8280XP-only write to 0xF114 GBIF_HALT in A6xxInit; absent in qcdxkm8250)",
     ),
-    (0x351310, 0x28F710, 0xB9100D09, 0xD503201F, "Tier 4 #4: nop (SM8250 MMIO safety)"),
+    # 0x351320 + 0x27C5C (GMU power sequencer sleeps before a reset and wakes after it, as a6xx_rpmh_power_off/on_gpu in Linux) and 0x3592C0 (no answer to
+    # "start" = failed) stay as Qualcomm wrote them too: going on without the answer touches a GPU without power, and the phone stops at once.
+    # 0x351310 stays as Qualcomm wrote it (A6xxStop: GPU_CC_GX_GDSCR = 0x778001, power the GPU core off); qcdxkm8250.sys does the same at 0x2b69b0. Without
+    # it the GMU finds the core still on after a reset and never answers the "start" message.
     (
         0x34EB1C,
         0x28CF1C,
@@ -234,26 +238,14 @@ SM8250_TIER4_MMIO_NOPS = [
         0x1400000D,
         "Tier 4 #9: b 0x14034fc3c (skip SC8280XP GMU_BASE+0x3e114 MMIO read that hangs SM8250)",
     ),
+    # 0x351314 stays as Qualcomm wrote it (flag 8 = warm reset): HfiInit then empties the message queues and keeps its worker thread. An earlier version
+    # changed the flag to 1 (cold start); that made a second message block and a second worker at every reset, so the GMU's answers were lost.
     (
-        0x027C5C,
-        0x02625C,
-        0x34000D48,
-        0x1400006A,
-        "Tier 4 #10: b 0x140027e04 (return 1 from GmuWakeupFromSlumber on warm reset; A6xxStop already held GMU CM3 in reset so OOB_BOOT_SLUMBER_ACK always timed out)",
-    ),
-    (
-        0x351314,
-        0x28F714,
-        0x5280010A,
-        0x5280002A,
-        "Tier 4 #11: mov w10, #0x1 (use exact cold-boot flag 0x1 in [dev+0x1520] during A6xxStop so GmuStart+GmuHfiInit take the working cold-boot path on TDR)",
-    ),
-    (
-        0x351320,
-        0x28F720,
-        0x97F358E6,
+        0x34F574,
+        0x28D974,
+        0x35000369,
         0xD503201F,
-        "Tier 4 #12: nop (skip GmuSlumber in A6xxStop so PEP clocks/GMU HFI IRQ stay enabled for A6xxReset warm-reset recovery)",
+        "Tier 4 #11: nop (warm reset takes the same way as a cold start here: S_Secure of umi-display.c asks the security firmware only at the first start, a second request stops the phone)",
     ),
     (
         0x3501D0,
@@ -365,13 +357,6 @@ SM8250_TIER4_MMIO_NOPS = [
         0x36600128,
         0x14000011,
         "Tier 4 #16: b 0x14034f958 (skip A690-only SP 0x2b81c=0, SP 0x2b83c=0x3f, UCHE 0x38e8&=0xfff8ffff; absent in qcdxkm8250.sys.orig)",
-    ),
-    (
-        0x3592C0,
-        0x2976C0,
-        0x52800014,
-        0x52800034,
-        "Tier 4 #17: mov w20, #0x1 (treat HFI_H2F_MSG_START 0x20e timeout on warm TDR reset as non-fatal since GX is already powered on)",
     ),
     (
         0x347A6C,
@@ -999,9 +984,9 @@ def patch(
                     0x292D00,
                     0xD503237F,
                     0x52800020,
-                    "GmuSetPowerLevel: mov w0, #1 (lock GPU at boot init_pwrlevel, skip SC8280XP DCVS ramp)",
+                    "performance counter restore list (a6xx_perfcounter_update in Linux): mov w0, #1",
                 ),
-                (0x354904, 0x292D04, 0xA9BD53F3, 0xD65F03C0, "GmuSetPowerLevel: ret"),
+                (0x354904, 0x292D04, 0xA9BD53F3, 0xD65F03C0, "performance counter restore list: ret"),
                 (
                     0x016200,
                     0x014800,

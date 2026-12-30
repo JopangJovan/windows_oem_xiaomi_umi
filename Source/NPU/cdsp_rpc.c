@@ -1,7 +1,9 @@
 /* SPDX-License-Identifier: BSD-2-Clause-Patent */
-/* Xiaomi Mi 10 (umi) SM8250 SLPI FastRPC (SENSORS_PD + adsp_listener_next2 + apps_std) */
+/* Calls to programs on the compute DSP (FastRPC, as in Linux drivers/char/adsprpc.c): own unsigned process, listener for
+ * the files it asks for, program loading, calls with big buffers. */
 
-#include "umi_sensors.h"
+#include "../Sensors/umi_sensors.h"
+#include "npu.h"
 
 typedef struct _UMI_FILE_DIR_INFO {
     ULONG NextEntryOffset;
@@ -207,7 +209,7 @@ static BOOLEAN str_starts_with(const char *s, const char *pfx)
 
 static void map_dsp_path(const char *p, WCHAR *w, u32 cap)
 {
-    const WCHAR *base = L"\\??\\C:\\umi-haptics\\cdsp\\";
+    const WCHAR *base = NPU_FOLDER;
     const char *b = p;
     u32 i = 0;
     for (; *p; p++)
@@ -977,13 +979,7 @@ static s32 mem_unmap(u64 dsp, u64 len)
     return rc;
 }
 
-static u32 rnd(u32 *s)
-{
-    *s = *s * 1664525u + 1013904223u;
-    return *s >> 24;
-}
-
-static s32 open_module(const char *name, u32 *h)
+s32 cdsp_rpc_open(const char *name, u32 *h)
 {
     static char es[256];
     u32 n = 0, in[2], out[2] = {0, 0};
@@ -1008,16 +1004,26 @@ static s32 open_module(const char *name, u32 *h)
     return rc ? rc : (s32)out[1];
 }
 
-void cdsp_rpc_info(void)
+/* big buffer for the data of a call: the DSP reads and writes it directly */
+static u8 *g_pool;
+static u64 g_pool_pa;
+
+BOOLEAN cdsp_rpc_memory(void) /* early, while big pieces of memory are still free */
 {
-    static u32 par[3], res[4], clk[1], pw[2];
-    u32 fsz = 0, h = 0, seed = 1, bad = 0, M = 64, K = 256;
-    u64 fpa = 0, mpa = 0, apa = 0, bpa = 0, cpa = 0, t0, tc;
+    if (!g_pool)
+        g_pool = big(NPU_POOL, &g_pool_pa);
+    return g_pool != NULL;
+}
+
+BOOLEAN cdsp_rpc_start(void)
+{
+    u32 fsz = 0;
+    u64 fpa = 0, mpa = 0;
     s32 rc;
-    u8 *f, *fb, *mem, *A, *B, *C;
+    u8 *f, *fb, *mem;
     if (!smmu_setup_slpi_bypass()) {
         umi_log("npu: no stream entry\n");
-        return;
+        return FALSE;
     }
     g_frpc_va = big(FRPC_BUF_SZ, &g_frpc_pa);
     g_frpc_dma = SLPI_FASTRPC_SID_SHIFT | g_frpc_pa;
@@ -1027,19 +1033,16 @@ void cdsp_rpc_info(void)
     g_ctl_dma |= SLPI_FASTRPC_SID_SHIFT;
     g_next2_in_buf = (u8 *)ExAllocatePool2(POOL_FLAG_NON_PAGED, LISTENER_BUF_SZ, UMI_TAG);
     g_next2_out_buf = (u8 *)ExAllocatePool2(POOL_FLAG_NON_PAGED, LISTENER_BUF_SZ, UMI_TAG);
-    f = load_nt_file(L"\\??\\C:\\umi-haptics\\cdsp\\fastrpc_shell_unsigned_3", &fsz);
-    if (!f || !g_frpc_va || !g_lst_va || !g_ctl_va || !g_next2_in_buf || !g_next2_out_buf) {
+    f = load_nt_file(NPU_FOLDER L"fastrpc_shell_unsigned_3", &fsz);
+    if (!f || !g_frpc_va || !g_lst_va || !g_ctl_va || !g_next2_in_buf || !g_next2_out_buf || !cdsp_rpc_memory()) {
         umi_log("npu: no shell file or memory (%u)\n", fsz);
-        return;
+        return FALSE;
     }
     fb = big((fsz + 4095u) & ~4095u, &fpa);
     mem = big(0x400000u, &mpa);
-    A = big(M * K, &apa);
-    B = big(K * 128u, &bpa);
-    C = big(M * 512u, &cpa);
-    if (!fb || !mem || !A || !B || !C) {
+    if (!fb || !mem) {
         umi_log("npu: no memory\n");
-        return;
+        return FALSE;
     }
     RtlCopyMemory(fb, f, fsz);
     ExFreePoolWithTag(f, UMI_TAG);
@@ -1054,83 +1057,63 @@ void cdsp_rpc_info(void)
         FASTRPC_PHY_PAGE pg = {SLPI_FASTRPC_SID_SHIFT | mpa, 0x400000u};
         FRPC_ARG a[6] = {{&ib, sizeof ib}, {(void *)"umi_npu", 8}, {fb, fsz, fpa},
                          {&pg, sizeof pg}, {&ib.attrs, 4},         {&ib.siglen, 4}};
-        t0 = umi_now_us();
         rc = frpc_invoke_sync(TRUE, FASTRPC_INIT_HANDLE, (7u << 24) | (6u << 16), a, 6, 0, 5000);
-        umi_log("npu: create process rc=%d (0x%x), %llu us\n", rc, (u32)rc, umi_now_us() - t0);
+        umi_log("npu: create process rc=%d (0x%x)\n", rc, (u32)rc);
         if (rc) {
             diag();
-            return;
+            return FALSE;
         }
     }
     rc = frpc_invoke_sync(FALSE, FASTRPC_LISTENER_HANDLE, (3u << 24), NULL, 0, 0, 2000);
     umi_log("npu: listener init rc=%d (0x%x)\n", rc, (u32)rc);
     if (rc)
-        return;
+        return FALSE;
     g_listener_ready = TRUE;
     submit_next2(0, 0, 0);
-    if (open_module("umi_npu", &h)) {
-        u32 q = 0; /* cross-check with Qualcomm's own library from this phone */
-        open_module("file:///libbenchmark_skel.so?benchmark_skel_handle_invoke&_modver=1.0", &q);
-        open_module("loadalgo", &q);
-        diag();
-        return;
+    return TRUE;
+}
+
+/* One call. in/out follow each other in "data", each at a multiple of 8. -4 = no answer: the DSP may still use the memory. */
+s32 cdsp_rpc_call(u32 h, u32 method, const u32 *len, u32 n_in, u32 n_out, const u8 *in, u8 *out, u32 ms)
+{
+    FRPC_ARG a[NPU_ARGS];
+    u32 i, at = 0, n = n_in + n_out;
+    s32 rc;
+    for (i = 0; i < n; i++) {
+        if (at > NPU_POOL || len[i] > NPU_POOL - at)
+            return NPU_E_SIZE;
+        a[i].ptr = g_pool + at;
+        a[i].len = len[i];
+        a[i].pa = g_pool_pa + at;
+        if (i < n_in) {
+            RtlCopyMemory(g_pool + at, in, len[i]);
+            in += (len[i] + 7u) & ~7u;
+        } else {
+            RtlZeroMemory(g_pool + at, len[i]);
+        }
+        at += (len[i] + 4095u) & ~4095u;
     }
-    for (u32 i = 0; i < M * K; i++)
-        A[i] = (u8)rnd(&seed);
-    for (u32 i = 0; i < K * 128u; i++)
-        B[i] = (u8)rnd(&seed);
     umi_dsb();
-    for (u32 lv = 0; lv < 3; lv++) {
-        static const u32 corner[3] = {1, 4, 6};
-        clk[0] = corner[lv];
-        {
-            FRPC_ARG a[2] = {{clk, 4}, {pw, 8}};
-            rc = frpc_invoke_sync(FALSE, h, (0u << 24) | (1u << 16) | (1u << 8), a, 1, 1, 2000);
-        }
-        umi_log("npu: clock level %u rc=%d power=0x%x HVX units 0x%x\n", clk[0], rc, pw[0], pw[1]);
-        if (rc)
-            return;
-        par[0] = M;
-        par[1] = K;
-        par[2] = 500;
-        RtlZeroMemory(C, M * 512u);
-        res[0] = res[1] = 0;
-        umi_dsb();
-        {
-            FRPC_ARG a[5] = {{par, 12}, {A, M * K, apa}, {B, K * 128u, bpa}, {res, 16}, {C, M * 512u, cpa}};
-            t0 = umi_now_us();
-            rc = frpc_invoke_sync(FALSE, h, (1u << 24) | (3u << 16) | (2u << 8), a, 3, 2, 10000);
-            tc = umi_now_us() - t0;
-        }
-        bad = 0;
-        if (!rc)
-            for (u32 i = 0; i < M; i++)
-                for (u32 c = 0; c < 128u; c++) {
-                    u32 s = 0;
-                    for (u32 k = 0; k < K; k++)
-                        s += (u32)A[i * K + k] * B[(k / 4) * 512u + c * 4 + (k & 3)];
-                    if (((u32 *)C)[i * 128u + c] != s)
-                        bad++;
-                }
-        umi_log(
-            "npu: matrix rc=%d (0x%x): 500 x (64x256 * 256x128), DSP %u us, %u cycles, whole call %llu us, wrong results %u of 8192, first %u\n",
-            rc, (u32)rc, res[0], res[1], tc, bad, ((u32 *)C)[0]);
-        if (rc) {
+    rc = frpc_invoke_sync(FALSE, h, (method << 24) | (n_in << 16) | (n_out << 8), a, n_in, n_out, ms);
+    if (rc) {
+        umi_log("npu: call %u failed rc=%d (0x%x)\n", method, rc, (u32)rc);
+        if (rc == -4)
             diag();
-            return;
-        }
+        return rc;
     }
-    {
-        FRPC_ARG a[1] = {{0}};
-        rc = frpc_invoke_sync(FALSE, h, 2u << 24, a, 0, 0, 2000);
-        umi_log("npu: vector unit off rc=%d\n", rc);
+    for (i = n_in; i < n; i++) {
+        RtlCopyMemory(out, a[i].ptr, len[i]);
+        out += (len[i] + 7u) & ~7u;
     }
-    {
-        s32 pid = 100;
-        FRPC_ARG a[1] = {{&pid, 4}};
-        g_listener_ready = FALSE;
-        rc = frpc_invoke_sync(TRUE, FASTRPC_INIT_HANDLE, (1u << 24) | (1u << 16), a, 1, 0, 3000);
-        umi_log("npu: process released rc=%d\n", rc);
-    }
-    umi_cdsp_diag();
+    return 0;
+}
+
+s32 cdsp_rpc_close(u32 h)
+{
+    static char es[256];
+    u32 in[2] = {h, sizeof es}, out[1] = {0};
+    FRPC_ARG a[3] = {{in, 8}, {out, 4}, {es, sizeof es}};
+    s32 rc = frpc_invoke_sync(FALSE, 0u, (1u << 24) | (1u << 16) | (2u << 8), a, 1, 2, 5000);
+    umi_log("npu: close 0x%x rc=%d\n", h, rc);
+    return rc;
 }

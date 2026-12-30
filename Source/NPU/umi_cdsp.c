@@ -1,8 +1,8 @@
 /* SPDX-License-Identifier: BSD-2-Clause-Patent */
-/* Xiaomi Mi 10 (UMI) ADSP PIL + RPMh + AOSS QMP + SMEM + SMP2P + GLINK + APR (Windows ARM64)
+/* Xiaomi Mi 10 (umi) CDSP: PIL + RPMh + AOSS QMP + SMEM + SMP2P + GLINK + APR (Windows ARM64)
  * Ported from hardware-verified HackiOS UMI implementation.
  */
-#include "umi_sensors.h"
+#include "../Sensors/umi_sensors.h"
 
 #define UMI_ADSP_MEMORY 0x87800000ULL
 #define UMI_ADSP_SIZE   0x01400000u /* 20 MiB */
@@ -1159,8 +1159,8 @@ BOOLEAN umi_slpi_start(void)
         return FALSE;
     }
 
-    umi_log("cdsp: MMIO mapped, loading adsp.mdt...\n");
-    /* 1. Load adsp.mdt */
+    umi_log("cdsp: MMIO mapped, loading cdsp.mdt...\n");
+    /* 1. Load cdsp.mdt */
     u32 mdt_sz = 0;
     u8 *mdt = umi_load_fw("cdsp.mdt", &mdt_sz);
     if (!mdt || mdt_sz < 64 ||
@@ -1168,7 +1168,7 @@ BOOLEAN umi_slpi_start(void)
                          "\x7f"
                          "ELF\x01",
                          5) != 5) {
-        umi_log("cdsp: failed to load adsp.mdt (sz=%u)\n", mdt_sz);
+        umi_log("cdsp: failed to load cdsp.mdt (sz=%u)\n", mdt_sz);
         umi_free_fw(mdt);
         return FALSE;
     }
@@ -1281,7 +1281,7 @@ BOOLEAN umi_slpi_start(void)
     umi_dsb();
     umi_unmap_io((void *)dsp_mem, img_sz);
     umi_free_fw(mdt);
-    umi_log("cdsp: all ELF segments loaded into 0x88C00000\n");
+    umi_log("cdsp: all ELF segments loaded\n");
 
     /* 4. Prepare SMEM SMP2P + GLINK host queue */
     u32 part = smem_partition(SMEM_US, SMEM_ADSP, NULL, NULL);
@@ -1334,7 +1334,7 @@ BOOLEAN umi_slpi_start(void)
     }
     g_rails_asked = TRUE;
     BOOLEAN qmp_ok = qmp_send("{class: image, res: load_state, name: cdsp, val: on}");
-    umi_log("cdsp: qmp adsp=on ok=%u\n", qmp_ok);
+    umi_log("cdsp: qmp cdsp=on ok=%u\n", qmp_ok);
     if (!qmp_ok) { /* the rail vote stays: never lower it in a running system */
         ;
         g_rails_asked = FALSE;

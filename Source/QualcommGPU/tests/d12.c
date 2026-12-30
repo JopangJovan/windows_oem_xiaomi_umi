@@ -32,9 +32,9 @@ static void pr(const char *f, ...)
     char b[900];
     DWORD w;
     va_list a;
-    va_start(a, f);
+    __builtin_va_start(a, f);
     int n = wvsprintfA(b, f, a);
-    va_end(a);
+    __builtin_va_end(a);
     WriteFile(GetStdHandle(STD_OUTPUT_HANDLE), b, n, &w, 0);
 }
 
@@ -142,8 +142,8 @@ static void scene(ID3D12Device *d)
     ID3D12Device_CreateDescriptorHeap(d, &hd, &IID_ID3D12DescriptorHeap, (void **)&h1);
     ID3D12Device_CreateDescriptorHeap(d, &hd2, &IID_ID3D12DescriptorHeap, (void **)&h2);
     D3D12_CPU_DESCRIPTOR_HANDLE c1 = {0}, c2 = {0};
-    ((void (*)(void *, void *))h1->lpVtbl->GetCPUDescriptorHandleForHeapStart)(h1, &c1);
-    ((void (*)(void *, void *))h2->lpVtbl->GetCPUDescriptorHandleForHeapStart)(h2, &c2);
+    ((void (WINAPI *)(void *, void *))h1->lpVtbl->GetCPUDescriptorHandleForHeapStart)(h1, &c1);
+    ((void (WINAPI *)(void *, void *))h2->lpVtbl->GetCPUDescriptorHandleForHeapStart)(h2, &c2);
     ID3D12Device_CreateRenderTargetView(d, rt, 0, c1);
     ID3D12Device_CreateDepthStencilView(d, ds, 0, c2);
     D3D12_COMMAND_QUEUE_DESC qd = {D3D12_COMMAND_LIST_TYPE_DIRECT};

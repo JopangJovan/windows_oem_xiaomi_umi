@@ -37,9 +37,10 @@ typedef struct {
         Qd[64], Sp[16], SpN, W, H, Dpb[64], DpbSize, Ib[3][2], Tag, EndSeq, HdrVa, HdrN, Mbaff, FieldIdx;
     PUCHAR volatile Hdr;
     UCHAR Last[0x1400];
+    BOOLEAN Enc; /* encoder session (H.264) */
 } VBS; /* Ib: 0 persist (motion), 1 line buffers, 2 bin */
 
-enum { VB_FRAME, VB_INIT, VB_CLOSE };
+enum { VB_FRAME, VB_INIT, VB_CLOSE, VB_EOS }; /* VB_EOS: encoder, "all pictures given" */
 
 typedef struct {
     VBS *S;
@@ -83,6 +84,12 @@ static struct {
     } Mp[VB_SES + 4];
 
     UCHAR HB[0x1400];
+    ULONG SysErr, SfrWant;
+    ULONG Dump; /* development: device address of one encoder input surface to save */
+    PUCHAR Ctx; /* development: the driver's device record (its reply buffer is at +0x3290) */
+    ULONG64 SfrPa; /* development: the firmware's crash note */
+    PULONG Dq, DqBuf; /* development: the firmware's log queue */
+    ULONG Cfg[1200], CfgN; /* the encoder's settings and work buffers, held back until the first picture */
     volatile LONG In;
 } VB;
 #ifndef VB_NOTE
@@ -138,6 +145,8 @@ static VOID VbBell(VOID)
 {
     if (VB.Kick) {
         VB.Kick = 0;
+        if (VB.SysErr)
+            return; /* the firmware died and the block may lose power: a register write could hang the phone */
         __dsb(_ARM64_BARRIER_SY);
         WRITE_REGISTER_ULONG((PULONG)(VB.Reg + 0x148), 1);
         __dsb(_ARM64_BARRIER_SY);
@@ -802,13 +811,42 @@ static VOID VbSay(ULONG sid, ULONG idx)
     r[4] = idx;
 }
 
+/* Encoder ----------------------------------------------------------------------------------------------------------
+ * Windows: open 10007 (domain 0x101), settings 11001 and work buffers 11002 with Android's own numbers, per picture
+ * 111002 {time hi, lo, width, height, brightness, colour, 0, 0, output size, output, 0, number}; answer 121002 (read by
+ * qcdxkm8280+0x7E168, then qcvidencum8280+0xF7C8): {error, picture type, bytes, output, 0, time hi, lo, 0, output, 0, 0,
+ * number, 0, 0}. */
+static VOID VbEncSay(const VBF *f, const ULONG *p) /* p = Android's "output filled", NULL = nothing came */
+{
+    ULONG *r = VB.R[VB.RHead++ % VB_RPL];
+    RtlZeroMemory(r, 0x44);
+    r[0] = 0x44;
+    r[1] = 0x121002;
+    r[2] = f->Sid;
+    r[4] = p ? p[15] : 0;
+    r[5] = p ? p[12] : 0;
+    r[6] = f->P[12]; /* the output buffer: Qualcomm's encoder library finds its picture by this */
+    r[8] = f->P[3];
+    r[9] = f->P[4];
+    r[11] = f->P[12];
+    r[14] = f->P[14];
+    r[12] = f->P[7]; /* the input picture, which the library now takes back: its address, and a length that is not 0 */
+    r[13] = (f->P[8] - f->P[7]) * 3 / 2;
+    r[15] = f->P[12]; /* "the library may let this address go": without it the Media Foundation plugin keeps every
+                          * input picture, and after its six no further one is asked for */
+}
+
 static VOID VbDone(VBF *f, BOOLEAN say)
 {
     if (f->Done)
         return;
     f->Done = TRUE;
-    if (say && f->Kind == VB_FRAME)
-        VbSay(f->Sid, f->Idx);
+    if (say && f->Kind == VB_FRAME) {
+        if (f->S->Enc)
+            VbEncSay(f, NULL);
+        else
+            VbSay(f->Sid, f->Idx);
+    }
 }
 
 /* the open/close entry of a session is finished */
@@ -873,6 +911,44 @@ static VOID VbFeed(VBF *f)
     }
 }
 
+static VOID VbEncStart(VBS *s)
+{
+    ULONG id = s->Sid;
+    /* The input pictures are Windows surfaces: rows a multiple of 512 bytes (1280 wide lies 1536 apart), 32 rows.
+     * The firmware obeys this only when it comes before every other setting (measured). */
+    {
+        ULONG f[4] = {1, 0x1003, 1, 2};
+        ULONG d[12] = {1, 0x201002, 1, 2, 512, 16384, 32, 512, 512, 16384, 16, 256};
+        VbCmd(0x11001, id, 4, f);
+        VbCmd(0x11001, id, 12, d);
+    }
+    for (ULONG k = 0; k < VB.CfgN; k += VB.Cfg[k] / 4)
+    {
+        if (VB.Cfg[k + 1] == 0x11002)
+            VB.Cfg[k + 6] = VB.Cfg[k + 4]; /* smallest size the firmware may count on: Android gives the size */
+        if (VB.Cfg[k + 1] == 0x11001) /* rate control mode: Windows counts from 0x2000000, Android from 0x1000000 */
+            for (ULONG j = 4; j + 1 < VB.Cfg[k] / 4; ++j)
+                if (VB.Cfg[k + j] == 0x2005004 && (VB.Cfg[k + j + 1] & 0xFFFFFF00) == 0x2000000)
+                    VB.Cfg[k + j + 1] = VB.Cfg[k + j + 1] == 0x2000001 ? 0x1000003 : VB.Cfg[k + j + 1] - 0x1000000;
+        VbSend(VB.Cfg + k, 2);
+    }
+    VbProp(id, 0x201001, 3, 1, 8, 4); /* BUFFER_COUNT_ACTUAL input and output */
+    VbProp(id, 0x201001, 3, 2, 8, 4);
+    VbProp(id, 0x1015, 1, 2, 0, 0); /* WORK_MODE, WORK_ROUTE */
+    VbProp(id, 0x1017, 1, 4, 0, 0);
+    VbCmd(0x211001, id, 0, NULL);
+    s->St = VB_WAIT;
+}
+
+static VOID VbEncFeed(VBF *f)
+{
+    ULONG y = f->P[7], size = (f->P[8] - y) * 3 / 2; /* one NV12 picture: brightness, then colour */
+    ULONG o[8] = {0, 0, f->P[11], 0, f->Seq, f->P[12], 0, 0};
+    ULONG e[13] = {0, f->P[3], f->P[4], 0, 0, 0, size, size, 0, f->Seq, y, 0, 0};
+    VbCmd(0x211005, f->S->Sid, 8, o);
+    VbCmd(0x211004, f->S->Sid, 13, e);
+}
+
 /* Everything that can move, moves. Called with the lock held. */
 static VOID VbPump(VOID)
 {
@@ -903,6 +979,50 @@ static VOID VbPump(VOID)
             break;
         if (s->St == VB_WAIT || s->Flush)
             break;
+        if (f->Kind == VB_EOS) { /* every picture before it is answered: the plugin waits for this to end its drain */
+            ULONG *e;
+            if (fly)
+                break;
+            e = VB.R[VB.RHead++ % VB_RPL];
+            e[0] = 0x14;
+            e[1] = 0x121004;
+            e[2] = f->Sid;
+            e[3] = e[4] = 0;
+            f->Done = TRUE;
+            continue;
+        }
+        if (s->Enc && f->Kind == VB_FRAME) {
+            /* P[5] x P[6] picture, P[7] brightness, P[8] colour. The firmware gets the address and 1.5 times the
+             * distance of the two as the size: a distance outside one plain picture would let it read elsewhere. */
+            ULONG w = f->P[5], h = f->P[6], uv = f->P[8] - f->P[7];
+            BOOLEAN bad = !w || !h || w > 4096 || h > 4096 || f->P[8] <= f->P[7] || uv < w * h ||
+                          uv > ((w + 511) & ~511u) * ((h + 511) & ~511u);
+            static ULONG noted;
+            if (noted < 24 || bad && noted < 64) {
+                ++noted;
+                VB_NOTE("encoder picture %s: %ux%u y=%x colour=+%x out=%x len=%x", bad ? "REFUSED" : "in", w, h,
+                        f->P[7], uv, f->P[12], f->P[11]);
+            }
+            if (bad) {
+                if (fly)
+                    break;
+                f->Sent = TRUE;
+                VbDone(f, TRUE);
+                continue;
+            }
+            if (s->St == VB_OPEN) {
+                if (!fly) {
+                    VbEncStart(s);
+                    VbArm();
+                }
+                break;
+            }
+            VbEncFeed(f);
+            f->Sent = f->Fed = TRUE;
+            VbArm();
+            ++fly;
+            continue;
+        }
         if (f->Kind == VB_FRAME && !VbSane(s, f)) {
             VbDone(f, TRUE);
             continue;
@@ -963,7 +1083,7 @@ static VOID VbPump(VOID)
         } /* no answer twice in a row: do not let Windows wait any more (it would reset the GPU after 2 s) */
         f->Sent = TRUE;
         if (f->Kind == VB_INIT) {
-            ULONG c[2] = {2, s->Codec};
+            ULONG c[2] = {s->Enc ? 1 : 2, s->Codec};
             VbCmd(0x10007, s->Sid, 2, c);
             ++fly;
             continue;
@@ -1062,7 +1182,46 @@ static ULONG VbWrite(PULONG q, PULONG buf, PULONG p, PULONG kick)
     if (p[1] == 0x10005 && p[2] == 1 && p[3] == 1 && n == 6)
         p[4] = 0x3F; /* development: the firmware logs everything */
 #endif
-    if (p[1] == 0x10007 && p[3] == 0x102 && (p[4] == 0x4000 || p[4] == 2 || p[4] == 0x2000)) {
+    if (p[1] == 0x10007 && p[3] == 0x101 && p[4] == 2) {
+        for (ULONG k = 0; k < VB_SES; ++k)
+            if (VB.S[k].St == VB_FREE) {
+                s = &VB.S[k];
+                RtlZeroMemory(s, sizeof *s);
+                s->St = VB_OPEN;
+                s->Sid = p[2];
+                s->Codec = p[4];
+                s->Enc = TRUE;
+                VB.CfgN = 0;
+                VbNew(s, VB_INIT);
+                mine = TRUE;
+                break;
+            }
+    } else if (p[1] >= 0x10008 && p[1] != 0x110003 && p[1] != 0x110004 && (s = VbFind(p[2], FALSE)) != NULL &&
+               s->Enc) {
+        mine = TRUE;
+        if ((p[1] == 0x11001 || p[1] == 0x11002) && s->St == VB_OPEN) {
+            if (VB.CfgN + n <= RTL_NUMBER_OF(VB.Cfg)) {
+                RtlCopyMemory(VB.Cfg + VB.CfgN, p, n * 4);
+                VB.CfgN += n;
+            }
+        } else if (p[1] == 0x111005) { /* flush: before the first picture Windows then sends all settings again */
+            ULONG *e = VB.R[VB.RHead++ % VB_RPL];
+            if (s->St == VB_OPEN)
+                VB.CfgN = 0;
+            e[0] = 0x14;
+            e[1] = 0x121005;
+            e[2] = p[2];
+            e[3] = e[4] = 0;
+        } else if (p[1] == 0x111004) { /* end of stream; Windows repeats it until answered */
+            VbNew(s, VB_EOS);
+        } else if (p[1] == 0x111002 && n >= 15) {
+            VBF *f = VbNew(s, VB_FRAME);
+            RtlCopyMemory(f->P, p, (n < 26 ? n : 26) * 4);
+        } else if (p[1] == 0x10008) {
+            VbNew(s, VB_CLOSE);
+            s->Closing = 1;
+        }
+    } else if (p[1] == 0x10007 && p[3] == 0x102 && (p[4] == 0x4000 || p[4] == 2 || p[4] == 0x2000)) {
         for (ULONG k = 0; k < VB_SES; ++k)
             if (VB.S[k].St == VB_FREE) {
                 s = &VB.S[k];
@@ -1176,6 +1335,7 @@ static ULONG VbWrite(PULONG q, PULONG buf, PULONG p, PULONG kick)
             }
         }
     if (p[1] == 0x10001) {
+        VB.SysErr = 0; /* the driver has restarted the video block */
         for (ULONG k = 0; k < VB_SES; ++k) {
             VbForget(&VB.S[k]);
             VB.S[k].St = VB_FREE;
@@ -1214,6 +1374,8 @@ static BOOLEAN VbReply(PULONG p)
 {
     VBS *s;
     VB_SAY("reply", p);
+    if (p[1] == 0x21001 && p[2] == 0xFF)
+        VB.SysErr = 1;
     if (p[1] == 0x2000A && VB.Pings) {
         --VB.Pings;
         return FALSE;
@@ -1224,6 +1386,10 @@ static BOOLEAN VbReply(PULONG p)
     case 0x20006:
         p[0] = 0x18;
         p[4] = p[5] = 0;
+#ifdef VB_FWLOG
+        if (s->Enc)
+            VB.SfrWant = 1; /* looked up by the recorder's thread */
+#endif
         VbMark(s, VB_INIT);
         return TRUE; /* session open: short form */
     case 0x20007:
@@ -1277,6 +1443,8 @@ static BOOLEAN VbReply(PULONG p)
         }
         return FALSE;
     case 0x221007:
+        if (s->Enc)
+            return FALSE; /* the input picture was read */
         for (ULONG i = VB.FTail; i != VB.FHead; ++i) {
             VBF *f = &VB.F[i % VB_FR];
             if (f->Seq == p[6] && f->S == s) {
@@ -1291,6 +1459,21 @@ static BOOLEAN VbReply(PULONG p)
         return FALSE;
     case 0x221008:
         s->Dead = 0;
+        if (s->Enc) {
+            for (ULONG i = VB.FTail; i != VB.FHead; ++i) {
+                VBF *f = &VB.F[i % VB_FR];
+                if (f->S == s && f->Sent && f->Kind == VB_FRAME && !f->Done && f->Seq == p[14]) {
+#ifdef VB_FWLOG
+                    if (f->P[14] == 1)
+                        VB.Dump = f->P[7];
+#endif
+                    VbEncSay(f, p);
+                    f->Done = TRUE;
+                    break;
+                }
+            }
+            return FALSE;
+        }
         if (!s->Two && p[0] > 24 * 4)
             VbHold(s, p[23], (p[8] & 0x200) != 0);
         if (s->Two && p[3] != 1)
@@ -1330,8 +1513,18 @@ static ULONG VbRead(PULONG q, PULONG buf, PULONG p, ULONG max, PULONG kick)
 {
     KIRQL i;
     ULONG r;
-    if ((q[2] & 0xFFFF) != 1)
-        return VB.Rd(q, buf, p, max, kick); /* debug queue */
+    if ((q[2] & 0xFFFF) != 1) { /* debug queue */
+#ifdef VB_FWLOG
+        VB.Dq = q;
+        VB.DqBuf = buf;
+#endif
+        r = VB.Rd(q, buf, p, max, kick);
+#ifdef VB_FWLOG
+        if (!r)
+            VB_REC(4, p);
+#endif
+        return r;
+    }
     InterlockedIncrement(&VB.In);
     KeAcquireSpinLock(&VB.L, &i);
     VB.Qm = q;
@@ -1343,6 +1536,10 @@ static ULONG VbRead(PULONG q, PULONG buf, PULONG p, ULONG max, PULONG kick)
                 RtlCopyMemory(p, e, e[0]);
             }
             VB_REC(3, p);
+#ifdef VB_FWLOG
+            if (p[1] == 0x121002)
+                VB.Ctx = (PUCHAR)p - 0x3290;
+#endif
             *kick = 0;
             r = 0;
             break;
@@ -1510,7 +1707,61 @@ static VOID VbState(ULONG why)
     BOOLEAN on = FALSE;
     for (ULONG k = 0; k < VB_SES; ++k)
         on |= VB.S[k].St != VB_FREE;
-    if (!on || !VB.Wrap || !VB.Qm || !VB.Q)
+    static ULONG t[0x800];
+    static ULONG seen;
+    static ULONG told;
+    if (why == 0 && VB.Ctx && MmIsAddressValid(VB.Ctx + 0xB * 0x30)) { /* the session's list of finished pictures */
+        PUCHAR x = *(PUCHAR *)(VB.Ctx + 0xB * 0x30); /* session number 0 */
+        static ULONG last[10];
+        if (x && MmIsAddressValid(x + 0x12B0) && MmIsAddressValid(x + 0x12D4) && MmIsAddressValid(x + 0xD28)) {
+            ULONG m[10] = {40, 0x57A82, (ULONG)((ULONG64)x >> 32), (ULONG)(ULONG64)x, *(PULONG)(x + 0x12B4),
+                           *(PULONG)(x + 0x12B0), *(PULONG)(x + 0x12D0), *(PULONG)(x + 0x12D4), *(PULONG)(x + 0xD28),
+                           on};
+            if (RtlCompareMemory(m, last, sizeof m) != sizeof m) {
+                RtlCopyMemory(last, m, sizeof m);
+                VB_REC(3, m);
+            }
+        }
+    }
+    if (why == 0 && VB.Dump) { /* brightness and colour planes, 0x19E000 bytes at 1280x720 */
+        ULONG va = VB.Dump;
+        VB.Dump = 0;
+        for (ULONG o = 0; o < 0x19E000; o += 0x1000) {
+            ULONG64 pa = VbDva(va + o);
+            t[0] = 0x1010;
+            t[1] = 0x57A83;
+            t[2] = o;
+            t[3] = pa != 0;
+            if (!pa || !VbPhys(pa, t + 4, 0x1000))
+                t[3] = 0;
+            VB_REC(3, t);
+        }
+    }
+    if (why == 0 && VB.SfrWant && !VB.SysErr) {
+        ULONG m[5] = {20, 0x57A81, VB_RR(VB.Reg, 0x5C), 0, 0};
+        VB.SfrWant = 0;
+        VB.SfrPa = m[2] ? VbDva(m[2]) : 0;
+        m[3] = (ULONG)(VB.SfrPa >> 32);
+        m[4] = (ULONG)VB.SfrPa;
+        VB_REC(3, m);
+    }
+    if (why == 0 && VB.SysErr && !told && VB.SfrPa) { /* the firmware died: its own crash note */
+        told = 1;
+        RtlZeroMemory(t, 0x800);
+        t[0] = 0x800;
+        t[1] = 0x57A80;
+        VbPhys(VB.SfrPa, t + 2, 0x780);
+        VB_REC(4, t);
+    }
+    if (VB.Dq) {
+        ULONG k = 0;
+        for (ULONG i = 0; i < 64 && !VB.Rd(VB.Dq, VB.DqBuf, t, sizeof t / 4, &k); ++i)
+            VB_REC(4, t);
+    } else if (!seen++ && VB.Q) {
+        ULONG m[6] = {24, 0x57A7F, (ULONG)((ULONG64)VB.Q >> 32), (ULONG)(ULONG64)VB.Q, (ULONG)(ULONG64)VB.Qm, (ULONG)(ULONG64)VB.Buf};
+        VB_REC(3, m); /* the driver never read the log queue */
+    }
+    if (!on || VB.SysErr || !VB.Wrap || !VB.Qm || !VB.Q) /* a dead video block may be unpowered: no register access */
         return;
     p[0] = 68;
     p[1] = 0x57A7E;

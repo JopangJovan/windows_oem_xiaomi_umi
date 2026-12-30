@@ -128,6 +128,13 @@ class Signal
         return s;
     }
 
+    // what a signal says, without the small differences between two recordings of it
+    public static string Data(string code)
+    {
+        var t = From(code, false).Times;
+        return new string(t.Where((x, i) => i % 2 == 1).Select(x => x < 850 ? '0' : x < 2700 ? '1' : x < 8000 ? '2' : '3').ToArray());
+    }
+
     // The transmitter takes at most half a second at once: longer signals are cut at a pause. Item: times, then pause after it.
     public IEnumerable<KeyValuePair<List<int>, int>> Parts(int limit)
     {
@@ -145,6 +152,8 @@ class Signal
                 cut = i;
             if (cut < 0)
                 cut = near;
+            if (cut < 0 && Times.Skip(from).Sum() <= 495000)
+                cut = Times.Count; // no pause to cut at, but the transmitter still takes it whole
             if (cut < 0)
                 throw new FormatException("Signal too long");
             yield return new KeyValuePair<List<int>, int>(Times.GetRange(from, cut - from), cut < Times.Count ? Times[cut] : 0);

@@ -15,6 +15,9 @@ DefinitionBlock ("", "SSDT", 2, "UMI", "SOCBUS  ", 0x00000002)
     External (\_SB.IC17, DeviceObj)
     External (\_SB.UARD, DeviceObj)
     External (\_SB.TSC1, DeviceObj)
+    External (\_SB.MMU0, DeviceObj)
+    External (\_SB.ARPC, DeviceObj)
+    Scope (\_SB.ARPC) { Name (_STA, Zero) }   /* waits for GLNK, which the phone does not use: replaced by NPU0 */
     Scope (\_SB.TSC1) { Name (_STA, Zero) }   /* touch controller of the reference board, uses the same pin */
     Scope (\_SB.I2C2) { Name (_STA, Zero) }
     Scope (\_SB.I2C4) { Name (_STA, Zero) }
@@ -127,6 +130,13 @@ DefinitionBlock ("", "SSDT", 2, "UMI", "SOCBUS  ", 0x00000002)
                 GpioIo (Exclusive, PullNone, 0, 0, IoRestrictionOutputOnly, "\\_SB.GIO0", 0, ResourceConsumer) { 38 }   /* reset, active low */
                 GpioIo (Exclusive, PullNone, 0, 0, IoRestrictionOutputOnly, "\\_SB.GIO0", 0, ResourceConsumer) { 69 }   /* AVDD 3.3 V switch */
             })
+        }
+        Device (NPU0)   /* compute DSP (Hexagon 698): qcadsprpc. The driver starts the DSP itself */
+        {
+            Name (_HID, "QCOM2560")
+            Alias (\_SB.PSUB, _SUB)
+            Name (_UID, One)
+            Name (_DEP, Package () { \_SB.PEP0, \_SB.MMU0 })
         }
         Device (UHAP)   /* vibration, hall sensor, temperature: umi-haptics */
         {

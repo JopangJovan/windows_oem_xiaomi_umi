@@ -37,6 +37,7 @@ dll_of() {
     D3D12*) echo d3d12 ;;
     CommandLineToArgv*) echo shell32 ;;
     CreateDXGI*) echo dxgi ;;
+    StrTo*) echo shlwapi ;;
     wsprintf* | wvsprintf* | *Window* | *Message* | RegisterClass* | DefWindowProc* | ShowCursor*) echo user32 ;;
     *) echo kernel32 ;;
     esac

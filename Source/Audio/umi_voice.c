@@ -427,10 +427,22 @@ BOOLEAN umi_voice_get(u32 what)
     return (what == UMI_CALL_MUTE ? g_mute : what == UMI_CALL_LOUDSPEAKER ? g_loud : g_active) != 0;
 }
 
-/* connects speaker and microphone to the open session */
-static BOOLEAN path_start(u32 tx_topology)
+#ifdef UMI_VOICE_TEST
+/* only for tests: the key Services\\UmiAudio\\NoEchoRemoval turns it off, also during a call */
+static BOOLEAN echo_removal(void)
 {
-    if (!cvp_ready(tx_topology, TOPOLOGY_RX_DEFAULT))
+    return !NT_SUCCESS(RtlCheckRegistryKey(RTL_REGISTRY_SERVICES, L"UmiAudio\\NoEchoRemoval"));
+}
+#else
+#define echo_removal() TRUE
+#endif
+
+/* connects speaker and microphone to the open session */
+static BOOLEAN path_start(void)
+{
+    /* without echo removal the other side hears itself; a call without it is better than none */
+    if (!(echo_removal() && cvp_ready(TOPOLOGY_TX_ECNS, TOPOLOGY_RX_DEFAULT)) &&
+        !cvp_ready(TOPOLOGY_NONE, TOPOLOGY_RX_DEFAULT))
         return FALSE;
     cvp_output();
     g_enabled = cmd("vocproc enable", SVC_CVP, g_cvp, CMD_CVP_ENABLE, NULL, 0, NULL);
@@ -445,9 +457,9 @@ static BOOLEAN path_start(u32 tx_topology)
 /* a call must not stay silent: if the earpiece does not work, the loudspeaker is taken */
 static BOOLEAN output_connect(BOOLEAN loud)
 {
-    BOOLEAN ok = output_start(loud) && path_start(TOPOLOGY_NONE);
+    BOOLEAN ok = output_start(loud) && path_start();
     if (!ok && g_out == UMI_PORT_EAR)
-        ok = output_start(TRUE) && path_start(TOPOLOGY_NONE);
+        ok = output_start(TRUE) && path_start();
     umi_log("voice: call sound over %s: %s\n", g_out == UMI_PORT_EAR ? "the earpiece" : "the loudspeaker",
             ok ? "ok" : "FAILED");
     return ok;
@@ -513,6 +525,14 @@ static void CallThread(PVOID context)
             umi_log("voice: call sound ended, router messages lost %d\n", g_lost);
         }
         if (on && g_cvp) {
+#ifdef UMI_VOICE_TEST
+            static BOOLEAN removal = TRUE;
+            if (removal != echo_removal()) {
+                removal = !removal;
+                path_stop();
+                output_connect(loud);
+            }
+#endif
             if (loud != (g_loud != 0)) {
                 loud = !loud;
                 path_stop();

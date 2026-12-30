@@ -1,8 +1,8 @@
 #!/bin/bash
 # Builds signed driver packages (KMDF 1.31). Run inside the umi-woa-dev container with the workspace at /ws:
-#   bash /ws/windows_oem_xiaomi_umi/Source/build.sh all            (or: audio battery bluetooth buttons flash haptics infrared modem mbb nfc sensors touch)
+#   bash /ws/windows_oem_xiaomi_umi/Source/build.sh all            (or: audio battery bluetooth buttons flash haptics infrared modem mbb nfc npu sensors touch)
 # Result: Source/<Name>/out. ULTRA_TEST=1 adds the ultrasound test commands to the audio driver (never for a release).
-# Not built here: the GPU package (QualcommGPU/build), the power driver (SoC/qcpep/build.sh) and the NPU test (NPU/).
+# Not built here: the GPU package (QualcommGPU/build), the power driver (SoC/qcpep/build.sh).
 set -eo pipefail
 
 SRC=/ws/windows_oem_xiaomi_umi/Source
@@ -90,7 +90,7 @@ clean() {
 build_audio() {
     clean Audio
     EXTRA="${ULTRA_TEST:+-DUMI_ULTRA_TEST} ${VOICE_TEST:+-DUMI_VOICE_TEST}" driver Audio umi-audio DriverEntry \
-        "umi_adsp.c umi_cs35l41.c umi_mic.c umi_sound.c umi_voice.c umi_wavert.cpp" "portcls stdunk ksguid" # umi_mic.c includes umi_ultra.c
+        "umi_adsp.c umi_cs35l41.c umi_mic.c umi_sound.c umi_tune.c umi_voice.c umi_wavert.cpp" "portcls stdunk ksguid" # umi_mic.c includes umi_ultra.c
     package Audio umi-audio 'ACPI\UMI0005' audio umi-audio
 }
 
@@ -179,6 +179,13 @@ PY
     package NFC NxpNfcClientDriver 'ACPI\UMI000B'
 }
 
+build_npu() { # the DSP program (skel/) and the test program npu.exe are built by NPU/build.sh
+    clean NPU
+    driver NPU qcadsprpc FxDriverEntry "qcadsprpc.c cdsp_rpc.c umi_cdsp.c" wdmsec
+    bash "$SRC/NPU/build.sh"
+    package NPU qcadsprpc 'ACPI\QCOM2560' cdsp qcadsprpc
+}
+
 build_sensors() {
     clean Sensors
     driver Sensors umi-sensors FxDriverEntry \
@@ -192,7 +199,7 @@ build_touch() {
     package Touch umi-touch 'ACPI\UMI0003'
 }
 
-ALL="audio battery bluetooth buttons flash haptics infrared modem mbb nfc sensors touch"
+ALL="audio battery bluetooth buttons flash haptics infrared modem mbb nfc npu sensors touch"
 [ $# -gt 0 ] || { sed -n '2,5p' "$0"; exit 1; }
 [ "$1" != all ] || set -- $ALL
 trap 'rm -rf "$TMP"' EXIT

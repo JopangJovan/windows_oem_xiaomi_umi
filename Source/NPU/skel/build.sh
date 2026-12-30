@@ -1,5 +1,5 @@
 #!/bin/bash
-set -e; cd /ws/npu/skel; clang --target=hexagon-unknown-elf -mv66 -mhvx=v66 -mhvx-length=128B -O2 -fPIC -G0 -ffreestanding -fno-builtin -fvisibility=hidden -Wall -c umi_npu_skel.c -o /tmp/s.o
+set -e; cd /ws/windows_oem_xiaomi_umi/Source/NPU/skel; clang --target=hexagon-unknown-elf -mv66 -mhvx=v66 -mhvx-length=128B -O2 -fPIC -G0 -ffreestanding -fno-builtin -fvisibility=hidden -Wall -c umi_npu_skel.c -o /tmp/s.o
 ld.lld -shared --hash-style=sysv -z max-page-size=4096 -z norelro -Bsymbolic -T dsp.ld -soname libumi_npu_skel.so /tmp/s.o -o libumi_npu_skel.so
 python3 - <<'P'
 import struct

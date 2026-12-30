@@ -282,6 +282,7 @@ static volatile LONG g_Pct = 73, g_Hz = 60, g_PctDone = -1, g_HzDone = 0 /* unkn
 static KSPIN_LOCK g_RampLock;
 static USHORT g_Ramp[768], g_RampWork[768];
 static BOOLEAN g_RampOn;
+static volatile LONG g_LightWant = 1, g_LightDone = 1; /* panel picture on or off, from Windows' display power state */
 
 static VOID PanelKick(VOID)
 {
@@ -295,6 +296,16 @@ static VOID PanelThread(PVOID c)
     for (;;) {
         KeWaitForSingleObject(&g_Kick, Executive, KernelMode, FALSE, NULL);
         LONG v;
+        if ((v = g_LightWant) != g_LightDone) {
+            UCHAR c = v ? 0x29 : 0x28; /* display on / off, as Android */
+            if (!v && g_Fb) /* the start logo lies there and would show up under the removed Windows picture */
+                for (ULONG i = 0; i < UMI_PITCH * UMI_H / 4; ++i)
+                    ((volatile ULONG *)g_Fb)[i] = 0;
+            BOOLEAN ok = DsiWrite(&P, &c, 1);
+            L("panel %s -> %u", v ? "on" : "off", ok);
+            if (ok)
+                g_LightDone = v;
+        }
         if ((v = g_Hz) != g_HzDone) {
             BOOLEAN ok = PanelHz(&P, v);
             L("panel %d Hz -> %u", v, ok);
@@ -1199,53 +1210,8 @@ static VOID Guard(VOID)
         L("test guard: QCDX start disabled for next boot -> %08x", st);
     }
 }
-#elif defined(UMI_MERGED) /* part of qcdxkm8280.sys: GPU start is switched off before the start and on again after 60 \
-                           * good seconds, so a crash at start-up cannot repeat at every boot. Only switched on again                                                                                               \
-                           * when Services\\QCDX\\UmiAutoStart = 1. */
-static VOID SetStart(ULONG want)
-{
-    UNICODE_STRING n, v, w;
-    OBJECT_ATTRIBUTES oa;
-    HANDLE h;
-    ULONG b[8], got;
-    RtlInitUnicodeString(&n, L"\\Registry\\Machine\\SYSTEM\\CurrentControlSet\\Services\\QCDX");
-    RtlInitUnicodeString(&v, L"Start");
-    RtlInitUnicodeString(&w, L"UmiAutoStart");
-    InitializeObjectAttributes(&oa, &n, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
-    if (!NT_SUCCESS(ZwOpenKey(&h, KEY_ALL_ACCESS, &oa)))
-        return;
-    PKEY_VALUE_PARTIAL_INFORMATION i = (PVOID)b;
-    if (want == 4 || NT_SUCCESS(ZwQueryValueKey(h, &w, KeyValuePartialInformation, i, sizeof b, &got)) &&
-                         i->Type == REG_DWORD && *(ULONG *)i->Data == 1) {
-        NTSTATUS st = ZwSetValueKey(h, &v, 0, REG_DWORD, &want, 4);
-        ZwFlushKey(h);
-        L("start guard: Start=%u for the next boot -> %08x", want, st);
-    }
-    ZwClose(h);
-}
-
-static volatile LONG g_GuardOn;
-
-static VOID GuardThread(PVOID c)
-{
-    UNREFERENCED_PARAMETER(c);
-    LARGE_INTEGER t;
-    t.QuadPart = -600000000LL;
-    KeDelayExecutionThread(KernelMode, FALSE, &t);
-    SetStart(3);
-}
-
-static VOID Guard(VOID)
-{
-    static LONG once;
-    HANDLE h;
-    if (InterlockedExchange(&once, 1))
-        return;
-    SetStart(4);
-    g_GuardOn = 1;
-    if (NT_SUCCESS(PsCreateSystemThread(&h, THREAD_ALL_ACCESS, NULL, NULL, NULL, GuardThread, NULL)))
-        ZwClose(h);
-}
+#elif defined(UMI_MERGED) /* the merged driver counts failed starts instead: see StartAllowed() */
+#define Guard()
 #else
 #define Guard()
 #endif
@@ -1725,10 +1691,213 @@ static VOID Snapshot(VOID)
     InterlockedExchange(&busy, 0);
 }
 
+/* Stages of the GPU (re)start: merge_pe.py puts these functions in place of the driver's own calls. The line is on the disk before the
+ * stage runs. */
+static VOID Stage(const char *n, PUCHAR dev)
+{
+    LARGE_INTEGER t;
+    L("  start: %s (flag %x)", n, *(ULONG *)(dev + 0x1520));
+    if (!(*(ULONG *)(dev + 0x1520) & 8) || KeGetCurrentIrql() != PASSIVE_LEVEL)
+        return;
+    t.QuadPart = -400000;
+    KeDelayExecutionThread(KernelMode, FALSE, &t);
+}
+
+/* ---- GPU speed ----
+ * Qualcomm's driver can ask the power controller for another speed step (0x358D08), but on this phone nothing did so after the start. This thread
+ * measures how busy the GPU is and asks. The power controller sets the voltage along (measured: 548 mV at 305 MHz, 688 mV at 587 MHz).
+ * Fields of the adapter: +0x1950 mutex and +0x13F0 "stopped", both used by Qualcomm's start and stop, so the registers are only read while the power
+ * controller is on. */
+#define DEV32(o) (*(volatile ULONG *)(dev + (o)))
+static PUCHAR volatile g_Adapter;
+
+/* For tests: value UmiGpuStep of the service, read once at the start. 254 = only measure, a step number = always that one */
+static ULONG SpeedSetting(VOID)
+{
+    extern PUNICODE_STRING g_Reg;
+    UNICODE_STRING v;
+    OBJECT_ATTRIBUTES oa;
+    HANDLE h;
+    ULONG b[8], got, n = 255; /* automatic */
+    PKEY_VALUE_PARTIAL_INFORMATION i = (PVOID)b;
+    RtlInitUnicodeString(&v, L"UmiGpuStep");
+    InitializeObjectAttributes(&oa, g_Reg, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
+    if (NT_SUCCESS(ZwOpenKey(&h, KEY_READ, &oa))) {
+        if (NT_SUCCESS(ZwQueryValueKey(h, &v, KeyValuePartialInformation, i, sizeof b, &got)) && i->Type == REG_DWORD)
+            n = *(ULONG *)i->Data;
+        ZwClose(h);
+    }
+    return n;
+}
+
+static VOID SpeedThread(PVOID c)
+{
+    PUCHAR img = c, dev = g_Adapter;
+    ULONG(*ask)(PUCHAR, ULONG, ULONG, ULONG, ULONG) = (PVOID)(img + 0x358D08);
+    PHYSICAL_ADDRESS pa;
+    LARGE_INTEGER t;
+    ULONG i, n, set = SpeedSetting(), low = 0, votes = 0, f[16];
+    ULONG64 last = 0, sum = 0, span = 0;
+    LONG64 q0 = 0;
+    t.QuadPart = -50000000;
+    KeDelayExecutionThread(KernelMode, FALSE, &t); /* 5 s: let the start finish */
+    pa.QuadPart = 0x3D7E000;
+    PUCHAR gmu = MmMapIoSpaceEx(pa, 0x1000, PAGE_READWRITE | PAGE_NOCACHE);
+    if (!gmu)
+        return;
+    n = DEV32(0x17CC);
+    if (n > 16)
+        n = 16;
+    ULONG least = n; /* slowest step for work; the ones below are off and the idle clock */
+    for (i = 0; i < n; ++i) {
+        f[i] = DEV32(DEV32(0x1070) & 0x800 ? 0x17E8 + 12 * i : 0x17E4 + 8 * i); /* same choice as Qualcomm's function */
+        if (f[i] >= 300000 && least == n)
+            least = i;
+        L("speed: step %u = %u kHz", i, f[i]);
+    }
+    L("speed: count %u, now %u, min %u/%u, cx %x bw %x, flags %x, counter %x sel %x", n, DEV32(0x1988), DEV32(0x194C), DEV32(0x1380),
+      DEV32(0x198C), DEV32(0x1990), DEV32(0x1070), RegR(gmu, 0x100), RegR(gmu, 0x104));
+    for (;;) {
+        t.QuadPart = g_VsyncOn ? -150000 : -2000000;
+        KeDelayExecutionThread(KernelMode, FALSE, &t);
+        if (!g_Started)
+            continue;
+        ULONG64 busy = 0;
+        BOOLEAN on;
+        KeWaitForSingleObject(dev + 0x1950, Executive, KernelMode, FALSE, NULL);
+        on = !DEV32(0x13F0);
+        LONG64 q = KeQueryPerformanceCounter(NULL).QuadPart;
+        if (on) {
+            ULONG h, l;
+            do {
+                h = RegR(gmu, 0x114);
+                l = RegR(gmu, 0x110);
+            } while (h != RegR(gmu, 0x114));
+            busy = (ULONG64)h << 32 | l;
+        }
+        KeReleaseMutex((PKMUTEX)(dev + 0x1950), FALSE);
+        if (!on) {
+            last = 0;
+            continue;
+        }
+        if (last && busy >= last && q > q0) {
+            ULONG64 us = (ULONG64)(q - q0) * 1000000 / g_Qf, b = (busy - last) * 10 / 192;
+            ULONG load = us ? (ULONG)(b * 100 / us) : 0, cur = DEV32(0x1988), want = cur;
+            sum += b;
+            span += us;
+            if (set == 255 && cur < n && least < n) {
+                ULONG need = load > 85 ? f[n - 1] : (ULONG)((ULONG64)f[cur] * load / 70);
+                for (want = least; want < n - 1 && f[want] < need; ++want)
+                    ;
+                if (want < cur && ++low < 12) /* slower only after about 0.2 s with little to do */
+                    want = cur;
+                else
+                    low = 0;
+            } else if (set < n && set >= least)
+                want = set;
+            if (want != cur) {
+                ULONG r = ask(dev, want, DEV32(0x198C), DEV32(0x1990), 0);
+                if (++votes <= 10 || !r)
+                    L("speed: step %u -> %u at %u%% -> %u", cur, want, load, r);
+            }
+            if (span > 600000000) { /* every 10 minutes */
+                L("speed: load %u%%, step %u, %u changes", (ULONG)(sum * 100 / span), DEV32(0x1988), votes);
+                sum = span = 0;
+            }
+        }
+        last = busy;
+        q0 = q;
+    }
+}
+
+#define STAGE(rva, name)                                                                     \
+    __declspec(dllexport) ULONG64 S_##rva(PUCHAR dev, ULONG64 a, ULONG64 b, ULONG64 c)        \
+    {                                                                                         \
+        PUCHAR img = (PUCHAR)(ULONG_PTR)MergedEntry - g_Merge.SelfRva;                         \
+        Stage(name, dev);                                                                     \
+        return ((ULONG64(*)(PUCHAR, ULONG64, ULONG64, ULONG64))(img + 0x##rva))(dev, a, b, c); \
+    }
+
+NTSTATUS MergedEntry(PDRIVER_OBJECT, PUNICODE_STRING);
+extern volatile const struct UMI_MERGE {
+    ULONG64 Magic;
+    ULONG SelfRva, OrigEntry;
+} g_Merge;
+STAGE(34EAF0, "register protection")
+STAGE(34E550, "command processor")
+STAGE(350FB0, "interrupts")
+STAGE(34C260, "queues")
+STAGE(353670, "memory registers")
+
+/* The security firmware starts the GPU's security program (image 13) once, at the first start. After a reset it is still there, as on Android
+ * (zap_loaded in adreno_a6xx.c). */
+__declspec(dllexport) VOID S_Secure(PUCHAR dev)
+{
+    static BOOLEAN done;
+    register ULONG64 x0 __asm__("x0") = 0x42000205, x1 __asm__("x1") = 1, x2 __asm__("x2") = 13, x3 __asm__("x3") = 0,
+                     x4 __asm__("x4") = 0, x5 __asm__("x5") = 0, x6 __asm__("x6") = 0;
+    Stage(done ? "GPU registers" : "security program", dev);
+    if (!g_Adapter) {
+        HANDLE h;
+        g_Adapter = dev;
+        if (NT_SUCCESS(PsCreateSystemThread(&h, THREAD_ALL_ACCESS, NULL, NULL, NULL, SpeedThread, (PUCHAR)(ULONG_PTR)MergedEntry - g_Merge.SelfRva)))
+            ZwClose(h);
+    }
+    if (done)
+        return;
+    /* 1 = interrupted: called again with every register as the firmware left it (x6 is its session number) */
+    __asm__ volatile("1: smc #0\n cmp x0, #1\n b.eq 1b"
+                     : "+r"(x0), "+r"(x1), "+r"(x2), "+r"(x3), "+r"(x4), "+r"(x5), "+r"(x6)
+                     :
+                     : "x7", "x8", "x9", "x10", "x11", "x12", "x13", "x14", "x15", "x16", "x17", "cc", "memory");
+    L("  start: security program -> %x", (ULONG)x0);
+    done = TRUE;
+}
+
+/* Records the power controller's registers while the GPU is reset (they can be read while the GPU core is off) */
+static VOID ResetWatch(PVOID c)
+{
+    UNREFERENCED_PARAMETER(c);
+    static const struct {
+        ULONG Pa;
+        const char *n;
+    } k[] = {{0x3D9100C, "gx"},        {0x3D9106C, "cx"},     {0x3D7E000, "cm3 reset"}, {0x3D7E070, "fw"},
+             {0x3D7E600, "hfi"},       {0x3D7E648, "irq"},    {0x3D7E64C, "mask"},      {0x3D7E340, "gx state"},
+             {0x3D8EC1C, "rsc req"},   {0x3D8EC20, "rsc ack"}};
+    static PUCHAR p[RTL_NUMBER_OF(k)];
+    ULONG old[RTL_NUMBER_OF(k)] = {0}, i, n;
+    LARGE_INTEGER t;
+    t.QuadPart = -20000;
+    for (i = 0; i < RTL_NUMBER_OF(k); ++i) {
+        PHYSICAL_ADDRESS a;
+        a.QuadPart = k[i].Pa;
+        if (!p[i])
+            p[i] = MmMapIoSpaceEx(a, 4, PAGE_READWRITE | PAGE_NOCACHE);
+    }
+    for (n = 0; n < 4000; ++n) {
+        for (i = 0; i < RTL_NUMBER_OF(k); ++i) {
+            ULONG v = p[i] ? RegR(p[i], 0) : 0;
+            if (!n || v != old[i])
+                L("  reset: %s = %08x", k[i].n, v);
+            old[i] = v;
+        }
+        KeDelayExecutionThread(KernelMode, FALSE, &t);
+    }
+    L("  reset: watch ends");
+}
+
+static VOID StartResetWatch(VOID)
+{
+    HANDLE h;
+    if (NT_SUCCESS(PsCreateSystemThread(&h, THREAD_ALL_ACCESS, NULL, NULL, NULL, ResetWatch, NULL)))
+        ZwClose(h);
+}
+
 static NTSTATUS APIENTRY WResetEngine(IN_CONST_HANDLE h, INOUT_PDXGKARG_RESETENGINE a)
 {
     VbTellFwd();
     Hang("ResetEngine");
+    StartResetWatch();
     NTSTATUS st = O.DxgkDdiResetEngine(h, a);
     L("ResetEngine -> %08x", st);
     QcErrors("ResetEngine");
@@ -1738,6 +1907,7 @@ static NTSTATUS APIENTRY WResetEngine(IN_CONST_HANDLE h, INOUT_PDXGKARG_RESETENG
 static NTSTATUS APIENTRY WResetTimeout(IN_CONST_HANDLE h)
 {
     Hang("ResetFromTimeout");
+    StartResetWatch();
     NTSTATUS st = O.DxgkDdiResetFromTimeout(h);
     L("ResetFromTimeout -> %08x", st);
     QcErrors("ResetFromTimeout");
@@ -1852,6 +2022,8 @@ static VOID WhyStopped(VOID)
 static VOID Quiet(VOID)
 {
     g_Started = FALSE;
+    InterlockedExchange(&g_LightWant, 1);
+    PanelKick();
     g_VsyncOn = 0;
     if (g_Timer)
         ExCancelTimer(g_Timer, NULL);
@@ -1890,6 +2062,8 @@ static NTSTATUS APIENTRY WSysEnable(PVOID c, D3DDDI_VIDEO_PRESENT_TARGET_ID t, P
     UNREFERENCED_PARAMETER(t);
     UNREFERENCED_PARAMETER(f);
     g_Started = FALSE;
+    InterlockedExchange(&g_LightWant, 1);
+    PanelKick();
     ToFramebuffer();
     *w = UMI_W;
     *hh = UMI_H;
@@ -1910,6 +2084,10 @@ static VOID APIENTRY WSysWrite(PVOID c, PVOID s, UINT w, UINT h, UINT st, UINT x
 static NTSTATUS WPower(IN_CONST_PVOID c, IN_ULONG u, IN_DEVICE_POWER_STATE p, IN_POWER_ACTION ac)
 {
     L("SetPowerState uid=%x D%d action=%u", u, (int)p - 1, ac);
+    if (u == 0) {
+        InterlockedExchange(&g_LightWant, p == PowerDeviceD0);
+        PanelKick();
+    }
     return u == 0 ? STATUS_SUCCESS : O.DxgkDdiSetPowerState(c, u, p, ac);
 }
 
@@ -2161,13 +2339,16 @@ static NTSTATUS FpsIrp(PDEVICE_OBJECT o, PIRP q)
     PIO_STACK_LOCATION s = IoGetCurrentIrpStackLocation(q);
     NTSTATUS st = STATUS_SUCCESS;
     ULONG_PTR n = 0;
+#ifdef UMI_DEBUG /* these two write GPU memory to a file: never in a normal build */
     if (s->MajorFunction == IRP_MJ_READ && s->Parameters.Read.Length == 4096)
         Snapshot(); /* a read of exactly 4096 bytes records a frame */
     else if (s->MajorFunction == IRP_MJ_WRITE) {
         if (q->AssociatedIrp.SystemBuffer)
             ReadMem(q->AssociatedIrp.SystemBuffer, s->Parameters.Write.Length / 8);
         n = s->Parameters.Write.Length;
-    } else if (s->MajorFunction == IRP_MJ_READ) {
+    } else
+#endif
+        if (s->MajorFunction == IRP_MJ_READ) {
         struct {
             ULONG Flips, Vsyncs;
             LONG64 Qpc;
@@ -2195,8 +2376,10 @@ static VOID FpsDevice(PDRIVER_OBJECT d)
     if (!NT_SUCCESS(IoCreateDevice(d, 0, &n, FILE_DEVICE_UNKNOWN, FILE_DEVICE_SECURE_OPEN, FALSE, &o)))
         return;
     o->Flags |= DO_BUFFERED_IO;
-    d->MajorFunction[IRP_MJ_CREATE] = d->MajorFunction[IRP_MJ_CLOSE] = d->MajorFunction[IRP_MJ_READ] =
-        d->MajorFunction[IRP_MJ_WRITE] = FpsIrp;
+    d->MajorFunction[IRP_MJ_CREATE] = d->MajorFunction[IRP_MJ_CLOSE] = d->MajorFunction[IRP_MJ_READ] = FpsIrp;
+#ifdef UMI_DEBUG
+    d->MajorFunction[IRP_MJ_WRITE] = FpsIrp;
+#endif
     IoCreateSymbolicLink(&l, &n);
     o->Flags &= ~DO_DEVICE_INITIALIZING;
 }
@@ -2235,19 +2418,59 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT d, PUNICODE_STRING r)
 NTSTATUS VidPwrEntry(PDRIVER_OBJECT, PUNICODE_STRING), GpuPwrEntry(PDRIVER_OBJECT, PUNICODE_STRING);
 NTKERNELAPI NTSTATUS IoCreateDriver(PUNICODE_STRING, PDRIVER_INITIALIZE);
 
-volatile const struct {
-    ULONG64 Magic;
-    ULONG SelfRva, OrigEntry;
-} g_Merge = {0x4547524D494D55ULL, 0, 0}; /* filled in by merge_pe.py */
+volatile const struct UMI_MERGE g_Merge = {0x4547524D494D55ULL, 0, 0}; /* filled in by merge_pe.py */
 
-static PUNICODE_STRING g_Reg;
+PUNICODE_STRING g_Reg;
 
-/* A normal shutdown or restart within the 60 seconds is not a crash: allow the GPU again */
+/* Start guard: Services\\QCDX\\UmiFailedStarts goes up at every load and back to 0 after 90 good seconds or a normal
+ * shutdown. After two crashes in a row the GPU stays off for one start (Windows draws on the processor, so the phone can
+ * still be used and repaired) and is tried again at the next one. One crash alone changes nothing. */
+static VOID SetFailed(ULONG n)
+{
+    UNICODE_STRING v;
+    OBJECT_ATTRIBUTES oa;
+    HANDLE h;
+    RtlInitUnicodeString(&v, L"UmiFailedStarts");
+    InitializeObjectAttributes(&oa, g_Reg, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
+    if (!NT_SUCCESS(ZwOpenKey(&h, KEY_ALL_ACCESS, &oa)))
+        return;
+    ZwSetValueKey(h, &v, 0, REG_DWORD, &n, sizeof n);
+    ZwFlushKey(h);
+    ZwClose(h);
+}
+
+static BOOLEAN StartAllowed(VOID)
+{
+    UNICODE_STRING v;
+    OBJECT_ATTRIBUTES oa;
+    HANDLE h;
+    ULONG b[8], got, n = 0;
+    PKEY_VALUE_PARTIAL_INFORMATION i = (PVOID)b;
+    RtlInitUnicodeString(&v, L"UmiFailedStarts");
+    InitializeObjectAttributes(&oa, g_Reg, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
+    if (NT_SUCCESS(ZwOpenKey(&h, KEY_READ, &oa))) {
+        if (NT_SUCCESS(ZwQueryValueKey(h, &v, KeyValuePartialInformation, i, sizeof b, &got)) && i->Type == REG_DWORD)
+            n = *(ULONG *)i->Data;
+        ZwClose(h);
+    }
+    SetFailed(n >= 2 ? 0 : n + 1);
+    return n < 2;
+}
+
+static VOID GoodThread(PVOID c)
+{
+    UNREFERENCED_PARAMETER(c);
+    LARGE_INTEGER t;
+    t.QuadPart = -900000000LL;
+    KeDelayExecutionThread(KernelMode, FALSE, &t);
+    SetFailed(0);
+    L("start guard: 90 good seconds");
+}
+
 static NTSTATUS ShutIrp(PDEVICE_OBJECT o, PIRP q)
 {
     UNREFERENCED_PARAMETER(o);
-    if (g_GuardOn)
-        SetStart(3);
+    SetFailed(0);
     q->IoStatus.Status = STATUS_SUCCESS;
     q->IoStatus.Information = 0;
     IoCompleteRequest(q, IO_NO_INCREMENT);
@@ -2270,6 +2493,35 @@ static NTSTATUS PwrDrv(PDRIVER_OBJECT d, PUNICODE_STRING r)
     return GpuPwrEntry(d, g_Reg);
 }
 
+/* umi-display.log of the last start -> umi-display-old.log, so that a crash can be read afterwards */
+static VOID KeepOldLog(VOID)
+{
+    static const WCHAR to[] = L"umi-display-old.log";
+    typedef struct { /* FILE_RENAME_INFORMATION: only declared in ntifs.h */
+        BOOLEAN ReplaceIfExists;
+        HANDLE RootDirectory;
+        ULONG FileNameLength;
+        WCHAR FileName[1];
+    } RENAME;
+    UNICODE_STRING n;
+    OBJECT_ATTRIBUTES oa;
+    IO_STATUS_BLOCK io;
+    HANDLE h;
+    DECLSPEC_ALIGN(8) UCHAR b[sizeof(RENAME) + sizeof to];
+    RENAME *i = (PVOID)b;
+    RtlInitUnicodeString(&n, LOGNAME);
+    InitializeObjectAttributes(&oa, &n, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
+    if (!NT_SUCCESS(ZwOpenFile(&h, DELETE | SYNCHRONIZE, &oa, &io, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                               FILE_SYNCHRONOUS_IO_NONALERT)))
+        return;
+    RtlZeroMemory(b, sizeof b);
+    i->ReplaceIfExists = TRUE;
+    i->FileNameLength = sizeof to - sizeof(WCHAR);
+    RtlCopyMemory(i->FileName, to, i->FileNameLength);
+    ZwSetInformationFile(h, &io, i, sizeof b, FileRenameInformation);
+    ZwClose(h);
+}
+
 NTSTATUS MergedEntry(PDRIVER_OBJECT d, PUNICODE_STRING r)
 {
     UNICODE_STRING n;
@@ -2281,9 +2533,20 @@ NTSTATUS MergedEntry(PDRIVER_OBJECT d, PUNICODE_STRING r)
     DRIVER_OBJECT dummy;
     KeQueryPerformanceCounter(&f);
     g_Qf = f.QuadPart;
-    g_Reg = r;
+    static UNICODE_STRING reg; /* the caller's string is gone after this function */
+    if (!(reg.Buffer = ExAllocatePool2(POOL_FLAG_PAGED, r->Length + sizeof(WCHAR), TAG)))
+        return STATUS_INSUFFICIENT_RESOURCES;
+    RtlCopyMemory(reg.Buffer, r->Buffer, r->Length);
+    reg.Length = r->Length;
+    reg.MaximumLength = r->Length + sizeof(WCHAR);
+    g_Reg = &reg;
+    if (!StartAllowed()) { /* before anything of this driver runs: it is unloaded again */
+        ExFreePool(reg.Buffer);
+        return STATUS_UNSUCCESSFUL;
+    }
     PUCHAR img = (PUCHAR)(ULONG_PTR)MergedEntry - g_Merge.SelfRva;
     PDRIVER_INITIALIZE real = (PDRIVER_INITIALIZE)(img + g_Merge.OrigEntry);
+    KeepOldLog();
     if ((g_Log = ExAllocatePool2(POOL_FLAG_NON_PAGED, LOG_N * sizeof *g_Log, TAG))) {
         RtlInitUnicodeString(&n, LOGNAME);
         InitializeObjectAttributes(&oa, &n, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
@@ -2295,6 +2558,8 @@ NTSTATUS MergedEntry(PDRIVER_OBJECT d, PUNICODE_STRING r)
             ZwClose(th);
     }
     L("merged driver at %p", img);
+    if (NT_SUCCESS(PsCreateSystemThread(&th, THREAD_ALL_ACCESS, NULL, NULL, NULL, GoodThread, NULL)))
+        ZwClose(th);
     L("video power...");
     VidPwrEntry(&dummy, r);
     L("GPU power...");

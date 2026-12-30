@@ -95,7 +95,7 @@ __attribute__((visibility("default"))) int umi_npu_skel_invoke(u32 sc, remote_ar
         int l;
         in = p[0].pv;
         out = p[3].pv;
-        if (p[0].len < 12 || p[3].len < 16 || (in[1] & 3) || p[1].len < in[0] * in[1] || p[2].len < in[1] * 128 ||
+        if (p[0].len < 12 || p[3].len < 16 || !in[0] || !in[1] || in[0] > 4096 || in[1] > 8192 || in[2] > 100000 || (in[1] & 3) || p[1].len < in[0] * in[1] || p[2].len < in[1] * 128 ||
             p[4].len < in[0] * 512)
             return 14;
         if (((u32)p[2].pv | (u32)p[4].pv) & 127)

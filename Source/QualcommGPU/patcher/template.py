@@ -55,7 +55,7 @@ def finish_pe(d, extra=b''):
     """Drop Qualcomm's signature (no longer valid), append our helper code in its place, and fix the PE checksum."""
     pe = struct.unpack_from('<I', d, 0x3C)[0]
     opt = pe + 24
-    sec = opt + 112 + 4 * 8
+    sec = opt + (112 if d[opt : opt + 2] == b'\x0b\x02' else 96) + 4 * 8  # 64-bit or 32-bit file
     va, size = struct.unpack_from('<II', d, sec)
     if va:
         del d[va:]

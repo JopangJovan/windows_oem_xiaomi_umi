@@ -581,6 +581,7 @@ static u32 num(const char **s)
     return neg ? 0u - v : v;
 }
 
+void umi_sound_tune_off(u32 off);
 static void ultra_test_poll(void)
 {
     static char buf[4096];
@@ -614,20 +615,29 @@ static void ultra_test_poll(void)
             if (!c || c == '\r' || c == '\n')
                 continue;
             s++;
-            u32 a[8], k = 0;
+            u32 a[32], k = 0;
             RtlZeroMemory(a, sizeof a);
-            for (; k < 8u; k++) {
+            for (; k < 32u; k++) {
                 while (*s == ' ')
                     s++;
                 if (!(*s == '-' || (*s >= '0' && *s <= '9')))
                     break;
                 a[k] = num(&s);
             }
-            if (c == 'e')
+            if (c == 'q') { /* any DSP command: service, port, opcode, answer opcode, words */
+                UMI_APR_ANSWER an;
+                RtlZeroMemory(&an, sizeof an);
+                BOOLEAN ok = umi_adsp_apr((u8)a[0], (u16)a[1], 0, a[2], a + 4, k > 4u ? (k - 4u) * 4u : 0, 3000, &an);
+                umi_log("dsp: %x %x -> ok=%u op=%x len=%u: %x %x %x %x %x %x %x %x\n", a[0], a[2], ok, an.opcode,
+                        an.length, an.words[0], an.words[1], an.words[2], an.words[3], an.words[4], an.words[5],
+                        an.words[6], an.words[7]);
+            } else if (c == 'e')
                 elus_set("set", (const s32 *)a, k);
             else if (c == 'c')
                 umi_log("ultra: afe command %x ok=%u\n", a[0],
                         mic_apr_cmd("afe", APR_SVC_AFE, 0, a[0], a + 1, (k - 1u) * 4u, 0, NULL));
+            else if (c == 'k')
+                umi_sound_tune_off(a[0]);
             else if (c == 'n') {
                 if (g_prox_cb)
                     ExNotifyCallback(g_prox_cb, (PVOID)3, (PVOID)(ULONG_PTR)a[0]);

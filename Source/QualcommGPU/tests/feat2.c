@@ -108,6 +108,15 @@ static void add(int g, UINT v)
     }
 }
 
+static HANDLE dumpf; /* "D case": all commands go to dump.bin next to the program's folder (header + data of every packet, in memory order) */
+
+static void dump(const UINT *p, UINT n)
+{
+    DWORD w;
+    if (dumpf)
+        WriteFile(dumpf, p, n * 4, &w, 0);
+}
+
 static void scan(void)
 {
     int N = sizeof G / sizeof *G;
@@ -139,6 +148,8 @@ static void scan(void)
                 UINT k = h & 127, r = h >> 8 & 0x3ffff;
                 if (!k || (h >> 7 & 1) != par(k) || (h >> 27 & 1) != par(r) || r < 0x500 || r > 0xbfff)
                     continue;
+                if (i + 1 + k < n)
+                    dump(p + i, k + 1);
                 for (int g = 0; g < N - 2; g++)
                     if (G[g].r >= r && G[g].r < r + k && i + 1 + G[g].r - r < n)
                         add(g, p[i + 1 + G[g].r - r]);
@@ -147,6 +158,8 @@ static void scan(void)
                 UINT k = h & 0x3fff, o = h >> 16 & 127;
                 if (!k || (h >> 15 & 1) != par(k) || (h >> 23 & 1) != par(o) || h >> 24 & 15)
                     continue;
+                if (i + 1 + k < n)
+                    dump(p + i, k + 1);
                 if (o == 0x65)
                     add(N - 2, p[i + 1]);
                 if (o == 0x2c || o == 0x33 || o == 0x26 || o == 0x12)
@@ -195,6 +208,12 @@ static UINT rb(ID3D11Texture2D *t, DXGI_FORMAT f, UINT x, UINT y)
     if (!s)
         s = tex(f, 1, D3D11_USAGE_STAGING, 0, D3D11_CPU_ACCESS_READ);
     ID3D11DeviceContext_CopyResource(c, RES(s), RES(t));
+    if (dumpf) { /* before the wait: after a hang the driver releases its command memory */
+        ID3D11DeviceContext_Flush(c);
+        scan();
+        CloseHandle(dumpf);
+        dumpf = 0;
+    }
     D3D11_MAPPED_SUBRESOURCE m;
     T(ID3D11DeviceContext_Map(c, RES(s), 0, D3D11_MAP_READ, 0, &m));
     UINT v = ((UINT *)((char *)m.pData + y * m.RowPitch))[x];
@@ -280,6 +299,9 @@ void start(void)
 #define IS(x) (!lstrcmpA(e, x))
     D3D_FEATURE_LEVEL l[] = {D3D_FEATURE_LEVEL_11_1}, g;
     BOOL warp = 0;
+    for (char *z = q; *z; z++)
+        if (z[0] == ' ' && z[1] == 'D' && z[2] == ' ')
+            dumpf = CreateFileA("C:\\umi-haptics\\t32\\dump.bin", GENERIC_WRITE, 0, 0, CREATE_ALWAYS, 0, 0);
     for (char *z = q; *z; z++)
         if (z[0] == ' ' && z[1] == 'W' && z[2] == ' ')
             warp = 1;

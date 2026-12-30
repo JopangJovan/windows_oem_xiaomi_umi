@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-2-Clause-Patent
 // Remote control for the Mi 10: televisions, TV boxes, air conditioners and more through the infrared transmitter
 // (driver irspi, IOCTL_IR_TRANSMIT of Microsoft's irclass_ioctl.h). The remotes are in remotes.dat next to the program,
-// made by pack.py. "Remote.exe "TVs\Samsung\MODEL" Power" sends one code without a window.
+// made by pack.py, and the air conditioners with full control in ac.dat, made by pack_ac.py. "Remote.exe "TVs\Samsung\MODEL" Power" sends one code without a window.
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
@@ -130,6 +130,9 @@ class Device
 {
     public string Kind, Brand, Model;
     public List<Key> Keys = new List<Key>();
+    public string Ac; // name of the table in ac.dat: full control instead of single buttons
+    public Key First; // its signal to try
+    public string Sub { get { return Ac != null ? "Full control" : Keys.Count + (Keys.Count == 1 ? " button" : " buttons"); } }
     public string Path { get { return Kind + "\\" + Brand + "\\" + Model; } }
     public string Title { get { return Brand + " " + Model; } }
     Dictionary<string, Key> pad;
@@ -150,6 +153,8 @@ class Device
     {
         get {
             Key k;
+            if (First != null)
+                return First;
             if (Pad.TryGetValue("power", out k))
                 return k;
             return Keys.FirstOrDefault(x => x.Name.StartsWith("power", StringComparison.OrdinalIgnoreCase))
@@ -181,6 +186,18 @@ static class Library
                 }
             }
         }
+    }
+    public const string Air = "Air conditioners";
+    public static void LoadAc()
+    {
+        if (!File.Exists(AcTable.File))
+            return;
+        var list = new List<Device>();
+        foreach (var l in AcTable.Read("index")) {
+            var w = l.Split('\t'); // name, brand, models, mode of the signal, signal
+            list.Add(new Device { Kind = Air, Ac = w[0], Brand = w[1], Model = w[2], First = new Key { Name = w[3] + " 24\u00B0", Code = w[4] } });
+        }
+        All.InsertRange(Math.Max(0, All.FindIndex(d => d.Kind == Air)), list);
     }
     static bool toggle;
     public static void Send(string code, bool again)
@@ -314,7 +331,7 @@ class Remote : Window
         page.Children.Add(content);
         page.Focus(); // not the search box: that would open the keyboard
     }
-    Row Open(Device d) { return Next(d.Title, d.Kind + ", " + Count(d.Keys.Count, "button"), () => Go(() => Device(d))); }
+    Row Open(Device d) { return Next(d.Title, d.Kind + ", " + d.Sub.ToLowerInvariant(), () => Go(() => Device(d))); }
 
     string words = "";
     void Home()
@@ -353,7 +370,7 @@ class Remote : Window
     void Kind(string kind)
     {
         var d = Library.All.Where(x => x.Kind == kind).ToList();
-        var brands = d.GroupBy(x => x.Brand).ToList();
+        var brands = d.GroupBy(x => x.Brand, StringComparer.OrdinalIgnoreCase).OrderBy(g => g.Key == "No brand").ThenBy(g => g.Key, StringComparer.OrdinalIgnoreCase).ToList();
         if (brands.Count == 1) {
             Brand(kind, brands[0].Key);
             return;
@@ -363,8 +380,8 @@ class Remote : Window
     }
     void Brand(string kind, string brand)
     {
-        var d = Library.All.Where(x => x.Kind == kind && x.Brand == brand).ToList();
-        var rows = d.Select(x => Next(x.Model, Count(x.Keys.Count, "button"), () => Go(() => Device(x))));
+        var d = Library.All.Where(x => x.Kind == kind && x.Brand.Equals(brand, StringComparison.OrdinalIgnoreCase)).ToList();
+        var rows = d.Select(x => Next(x.Model, x.Sub, () => Go(() => Device(x))));
         if (d.Count > 1)
             rows = new[] { Next("Find my remote", "Try the codes one by one", () => { var at = new[] { -1 }; Go(() => Find(brand, d, at)); }) }.Concat(rows);
         Show(brand == "No brand" ? kind : brand, List(rows), null);
@@ -373,7 +390,7 @@ class Remote : Window
     // at: the code in use, -1 before the first; kept outside so that it survives a look at a remote
     void Find(string name, List<Device> devices, int[] at)
     {
-        var tries = devices.Where(d => d.Test != null).GroupBy(d => d.Test.Code).OrderByDescending(g => g.Count()).ToList();
+        var tries = devices.Where(d => d.Test != null).GroupBy(d => Signal.Data(d.Test.Code)).OrderByDescending(g => g.Any(d => d.Ac != null)).ThenByDescending(g => g.Count()).ToList();
         var p = new StackPanel { Margin = new Thickness(4) };
         var what = new TextBlock { FontSize = 15, Foreground = Theme.Text, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(4, 4, 4, 12), MinHeight = 66 };
         p.Children.Add(what);
@@ -401,7 +418,7 @@ class Remote : Window
                 return;
             at[0] += by;
             text();
-            Send(tries[at[0]].Key, false);
+            Send(tries[at[0]].First().Test.Code, false);
         };
         step(send, 0);
         step(next, 1);
@@ -413,7 +430,7 @@ class Remote : Window
             if (found.Count == 1)
                 Go(() => Device(found[0]));
             else
-                Go(() => Show("Matching remotes", List(found.OrderByDescending(d => d.Keys.Count).Select(Open)), null));
+                Go(() => Show("Matching remotes", List(found.OrderByDescending(d => d.Ac != null).ThenByDescending(d => d.Keys.Count).Select(Open)), null));
         };
         var two = new UniformGrid { Columns = 2 };
         two.Children.Add(prev);
@@ -425,8 +442,129 @@ class Remote : Window
         Show(name, p, null);
     }
 
+    // ---- air conditioners: every press sends the complete setting, as their own remotes do
+    string next; // only the newest setting matters
+    async void SendLatest(string code)
+    {
+        next = code;
+        if (busy)
+            return;
+        while (next != null) {
+            busy = true;
+            string now = next;
+            next = null;
+            string error = await Task.Run(() => { try { Library.Send(now, false); return ""; } catch (Exception e) { return e.Message; } });
+            state.Text = error == "" ? Hint : "Not sent: " + error;
+            busy = false;
+        }
+    }
+    void AirConditioner(Device d)
+    {
+        AcState ac;
+        try { ac = new AcState(d); }
+        catch (Exception e) {
+            Show(d.Brand, new TextBlock { Text = "This table could not be read: " + e.Message, TextWrapping = TextWrapping.Wrap, Foreground = Theme.Text }, d);
+            return;
+        }
+        string store = "AC " + d.Ac;
+        ac.Restore(Registry.GetValue(Settings, store, "") as string);
+        var all = new DockPanel();
+        var degrees = new TextBlock { FontSize = 52, FontWeight = FontWeights.Light, Foreground = Theme.Text, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+        var less = Tile("\u2212", false, "Colder");
+        var more = Tile("+", false, "Warmer");
+        ((TextBlock)less.Child).FontSize = ((TextBlock)more.Child).FontSize = 26;
+        less.Height = more.Height = 84;
+        var top = new UniformGrid { Columns = 3 };
+        top.Children.Add(less);
+        top.Children.Add(degrees);
+        top.Children.Add(more);
+        var power = Tile("\uE7E8", true, "On or off");
+        DockPanel.SetDock(top, Dock.Top);
+        DockPanel.SetDock(power, Dock.Top);
+        all.Children.Add(top);
+        all.Children.Add(power);
+        var room = new Grid();
+        all.Children.Add(room);
+        Action paint = null;
+        Action build = () => {
+            var list = new StackPanel();
+            var marks = new List<Action>();
+            Action<string, List<string>, Func<string>, Action<string>> part = (name, choices, now, set) => {
+                if (choices.Count < 2)
+                    return;
+                list.Children.Add(new TextBlock { Text = name, FontSize = 13, Foreground = Theme.Soft, Margin = new Thickness(6, 10, 0, 2) });
+                var grid = new UniformGrid { Columns = 3 };
+                foreach (var c in choices) {
+                    string choice = c;
+                    var t = Tile(c, false, name + ": " + c);
+                    t.Height = 48;
+                    t.Tag = (Action)(() => set(choice));
+                    marks.Add(() => Paint(t, now() == choice));
+                    grid.Children.Add(t);
+                }
+                list.Children.Add(grid);
+            };
+            Action changed = () => {
+                Registry.SetValue(Settings, store, ac.Text);
+                Registry.SetValue(Settings, "Last", d.Path);
+                paint();
+                if (ac.On)
+                    SendLatest(ac.Code);
+            };
+            part("Mode", ac.Modes, () => ac.Mode, m => { ac.Set(m, ac.Fan, ac.Swing); changed(); });
+            part("Fan", ac.Fans, () => ac.Fan, f => { ac.Set(ac.Mode, f, ac.Swing); changed(); });
+            part("Swing", ac.Swings, () => ac.Swing, w => { ac.Set(ac.Mode, ac.Fan, w); changed(); });
+            string built = ac.Mode + ac.Fan;
+            paint = () => {
+                if (built != ac.Mode + ac.Fan && (string.Join("|", ac.Fans) + string.Join("|", ac.Swings)) != (string)room.Tag) {
+                    ((Action)all.Tag)(); // other fan speeds in this mode
+                    return;
+                }
+                foreach (var m in marks)
+                    m();
+                degrees.Text = ac.HasTemp ? ac.Temp.ToString("0.#") + "\u00B0" : "\u2013";
+                less.Opacity = ac.Step(-1) == ac.Temp ? 0.3 : 1;
+                more.Opacity = ac.Step(1) == ac.Temp ? 0.3 : 1;
+                degrees.Opacity = ac.On ? 1 : 0.5;
+                Paint(power, ac.On);
+            };
+            room.Tag = string.Join("|", ac.Fans) + string.Join("|", ac.Swings);
+            room.Children.Clear();
+            room.Children.Add(new Scroller(list));
+            paint();
+        };
+        all.Tag = build;
+        Action<int> warmer = by => {
+            double to = ac.Step(by);
+            if (to == ac.Temp)
+                return;
+            ac.Temp = to;
+            Registry.SetValue(Settings, store, ac.Text);
+            paint();
+            if (ac.On)
+                SendLatest(ac.Code);
+            else
+                state.Text = "Switch it on first";
+        };
+        less.MouseLeftButtonUp += (s, e) => warmer(-1);
+        more.MouseLeftButtonUp += (s, e) => warmer(1);
+        power.MouseLeftButtonUp += (s, e) => {
+            ac.On = !ac.On;
+            Registry.SetValue(Settings, store, ac.Text);
+            Registry.SetValue(Settings, "Last", d.Path);
+            paint();
+            SendLatest(ac.On ? ac.OnCode : ac.OffCode);
+        };
+        build();
+        Show(d.Title, all, d);
+    }
+
     void Device(Device d)
     {
+        if (d.Ac != null) {
+            AirConditioner(d);
+            return;
+        }
         var all = new DockPanel();
         var pad = new UniformGrid { Columns = 3 };
         var used = new HashSet<Key>();
@@ -531,8 +669,13 @@ static class Program
             // touch through Windows' pointer messages: with WPF's older way every third frame came late while scrolling
             AppContext.SetSwitch("Switch.System.Windows.Input.Stylus.EnablePointerSupport", true);
             Library.Load();
+            Library.LoadAc();
             if (args.Length == 2) {
                 var d = Library.All.First(x => x.Path.Equals(args[0], StringComparison.OrdinalIgnoreCase));
+                if (d.Ac != null) { // "off" or for example "cool/auto/24"
+                    Library.Send(new AcState(d).Line(args[1]), false);
+                    return 0;
+                }
                 Library.Send(d.Keys.First(k => k.Name.Equals(args[1], StringComparison.OrdinalIgnoreCase)).Code, false);
                 return 0;
             }

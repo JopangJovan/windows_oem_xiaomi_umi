@@ -1,6 +1,6 @@
 # qcdx8280 (Adreno 690) to Adreno 650: every patch
 
-Qualcomm's Windows driver `qcdx8280` 30.0.4375.5500 is made for the Adreno 690 in the SC8280XP. These are all the changes that make it run on the Adreno 650 of the Xiaomi Mi 10 (umi, SM8250). This list matches revision 5614.
+Qualcomm's Windows driver `qcdx8280` 30.0.4375.5500 is made for the Adreno 690 in the SC8280XP. These are all the changes that make it run on the Adreno 650 of the Xiaomi Mi 10 (umi, SM8250). This list matches revision 5624.
 
 `patch_qcdx8280_umi.py` in this folder applies the same list, with the same IDs:
 
@@ -31,7 +31,7 @@ Patching alone is not enough for a working screen. It also needs these, each sta
 
 - Hex is in file order (little endian). `1f2003d5` is `nop`, `00008052` is `mov w0, #0` ("report success").
 - The RVA is the address inside the loaded driver. The file offset is where the bytes are on disk.
-- IDs: K = kernel driver, D = Direct3D 11 driver, T = Direct3D 12 driver, P = shader compiler, A/B/C/E = configuration files, S = SMMU driver.
+- IDs: K = kernel driver, D = Direct3D 11 driver, T = Direct3D 12 driver, P = shader compiler, F/G = Direct3D 11 and compiler for 32-bit ARM programs, H/J = the same for x86 programs, A/B/C/E = configuration files, S = SMMU driver.
 - The D3D11, D3D12 and compiler files hold the code twice, for arm64 and arm64ec programs, so their patches come in pairs.
 - Not listed one by one: the PE checksum, and Qualcomm's signature, which is removed because it no longer matches.
 - Many of the early kernel patches were found by comparing with Qualcomm's own SM8250 driver. They work together, but were not each tested alone.
@@ -44,9 +44,13 @@ Patching alone is not enough for a working screen. It also needs these, each sta
 | `qcdx11arm64xum8280.dll` | 7595144 | `9b7b9fc582dc3fa70b33d6623b265586b563575951f7c933c9381e358f139815` | 80 |
 | `qcdx12arm64xum8280.dll` | 11623336 | `0173922bf70322f105c5f71b50f9ea39aef2f9ea1d21f7fdcfb4119249242993` | 135 |
 | `qcdxarm64xcompiler8280.dll` | 28501528 | `167b34bac5bec83268f14eb8a57fac18d14387fbe508e943e2132fa1f12570ab` | 2 |
-| `qcdxkmbase8280.bin` | 127109 | `edded0992e7c7eeb58ef07e64e6d9e7ddc2dabeefe4e407bd352450c0fd5ec4a` | 28 |
-| `qcdxkmbase8280_54.bin` | 126409 | `a1ffd4c9c47c3a59d9c1296b2b9debf6d5f0bbd1525f845c87f9632798a7d0d0` | 17 |
-| `qcdxkmbase8280_75.bin` | 127284 | `cdbce6ea0832e2d8c52e8d2d78c9b9cd3c628a9da22e04b31d423202278c936b` | 31 |
+| `qcdx11arm32um8280.dll` | 2184728 | `b2f76f6300ce88cc57a0a53d2622699f356347bb6f43accdfd44571c146a3f93` | 34 |
+| `qcdxarm32compiler8280.dll` | 10272096 | `31f74a9eb14a744c94824f8c072b6d8bddb9f5b5022ee15984044ffad7982d90` | 1 |
+| `qcdx11chpeum8280.dll` | 4164176 | `cda4e56132d5ab0f32a8e6b6401e8538bdf9ee6144da3f5b56875ae14055bfb6` | 34 |
+| `qcdxchpecompiler8280.dll` | 16440408 | `3859a041dc99c1417baedb73a29c656b41d4eed36b8349d6e2017583bd41e2b0` | 1 |
+| `qcdxkmbase8280.bin` | 127109 | `edded0992e7c7eeb58ef07e64e6d9e7ddc2dabeefe4e407bd352450c0fd5ec4a` | 29 |
+| `qcdxkmbase8280_54.bin` | 126409 | `a1ffd4c9c47c3a59d9c1296b2b9debf6d5f0bbd1525f845c87f9632798a7d0d0` | 16 |
+| `qcdxkmbase8280_75.bin` | 127284 | `cdbce6ea0832e2d8c52e8d2d78c9b9cd3c628a9da22e04b31d423202278c936b` | 32 |
 | `qcdxkmext8280_QRD.bin` | 188579 | `51e67248376c3e241c6414df81546a8c9c6fa65f8822c34c7fc2664d3cfd0e07` | 1 |
 | `qcsmmu8250.sys` | 307304 | `2fa1883f3252d2e50d63911fc9ff435f88e75210f429e86686e395e0827e1299` | 4 |
 | `qcdx8280.inf` | 67976 | `330d5e5d8e42775a3bfbdc28cd5583cababe3e4de77aedc510a59311ea9fc342` | text, see the end |
@@ -63,18 +67,18 @@ Patching alone is not enough for a working screen. It also needs these, each sta
 
 ## qcdxkm8280.sys
 
-**Appended block:** 352768 bytes at file offset `0x32e400` (where Qualcomm's signature was), RVA `0x3f3000`, SHA-256 `43a4ec52e0174ea6d192ae7ea56b3a35f2d8eb1bb28e34928d57beaaedc881d1`. This is our own code (display, video translation, video power, GPU power), built from `gpu-port/umi-display/umi-display.c`, `gpu-port/umi-cpufreq/vidpwr.c` and `gpu-port/gpu-power/pipagpu.c` by `build_merged.py` and joined by `merge_pe.py`. The script carries it inside.
+**Appended block:** 348672 bytes at file offset `0x32e400` (where Qualcomm's signature was), RVA `0x3f3000`, SHA-256 `33004e4d9484bff7c34f7805e9ff61c5b4093a0b167d96cc3b4540da77e259c7`. This is our own code (display, video translation, video power, GPU power), built from `gpu-port/umi-display/umi-display.c`, `gpu-port/umi-cpufreq/vidpwr.c` and `gpu-port/gpu-power/pipagpu.c` by `build_merged.py` and joined by `merge_pe.py`. The script carries it inside.
 
 ### Our helper code in the same file
 
 | ID | File offset | RVA | Old hex | New hex | Old code | New code | What it does |
 |---|---|---|---|---|---|---|---|
 | K001 | `0xfc` | `0xfc` | `64aa0a00` | `64aa0c00` | `.byte 0x64, 0xaa, 0x0a, 0x00` | `.byte 0x64, 0xaa, 0x0c, 0x00` | File header: two more sections (.umi code, .umid data), new entry point (it starts our code, which calls Qualcomm's own entry point), larger image, and the import, exception and relocation tables copied to .umid and extended |
-| K002 | `0x120` | `0x120` | `80721600` | `00303f00` | `.byte 0x80, 0x72, 0x16, 0x00` | `.byte 0x00, 0x30, 0x3f, 0x00` | File header: two more sections (.umi code, .umid data), new entry point (it starts our code, which calls Qualcomm's own entry point), larger image, and the import, exception and relocation tables copied to .umid and extended |
-| K003 | `0x148` | `0x148` | `00303f00` | `00a04400` | `.byte 0x00, 0x30, 0x3f, 0x00` | `.byte 0x00, 0xa0, 0x44, 0x00` | File header: two more sections (.umi code, .umid data), new entry point (it starts our code, which calls Qualcomm's own entry point), larger image, and the import, exception and relocation tables copied to .umid and extended |
-| K004 | `0x188` | `0x188` | `38e03e00 64000000` | `00104400 8c000000` | `.byte 0x38, 0xe0, 0x3e, 0x00 ; udf #0x64` | `.byte 0x00, 0x10, 0x44, 0x00 ; udf #0x8c` | File header: two more sections (.umi code, .umid data), new entry point (it starts our code, which calls Qualcomm's own entry point), larger image, and the import, exception and relocation tables copied to .umid and extended |
-| K005 | `0x198` | `0x198` | `00802e00 c86b0000` | `90104400 406c0000` | `.byte 0x00, 0x80, 0x2e, 0x00 ; udf #0x6bc8` | `.byte 0x90, 0x10, 0x44, 0x00 ; udf #0x6c40` | File header: two more sections (.umi code, .umid data), new entry point (it starts our code, which calls Qualcomm's own entry point), larger image, and the import, exception and relocation tables copied to .umid and extended |
-| K006 | `0x1a8` | `0x1a8` | `00103f00 cc130000` | `d07c4400 08140000` | `.byte 0x00, 0x10, 0x3f, 0x00 ; udf #0x13cc` | `.byte 0xd0, 0x7c, 0x44, 0x00 ; udf #0x1408` | File header: two more sections (.umi code, .umid data), new entry point (it starts our code, which calls Qualcomm's own entry point), larger image, and the import, exception and relocation tables copied to .umid and extended |
+| K002 | `0x120` | `0x120` | `80721600` | `c0303f00` | `.byte 0x80, 0x72, 0x16, 0x00` | `.byte 0xc0, 0x30, 0x3f, 0x00` | File header: two more sections (.umi code, .umid data), new entry point (it starts our code, which calls Qualcomm's own entry point), larger image, and the import, exception and relocation tables copied to .umid and extended |
+| K003 | `0x148` | `0x148` | `00303f00` | `00904400` | `.byte 0x00, 0x30, 0x3f, 0x00` | `.byte 0x00, 0x90, 0x44, 0x00` | File header: two more sections (.umi code, .umid data), new entry point (it starts our code, which calls Qualcomm's own entry point), larger image, and the import, exception and relocation tables copied to .umid and extended |
+| K004 | `0x188` | `0x188` | `38e03e00 64000000` | `00004400 8c000000` | `.byte 0x38, 0xe0, 0x3e, 0x00 ; udf #0x64` | `.byte 0x00, 0x00, 0x44, 0x00 ; udf #0x8c` | File header: two more sections (.umi code, .umid data), new entry point (it starts our code, which calls Qualcomm's own entry point), larger image, and the import, exception and relocation tables copied to .umid and extended |
+| K005 | `0x198` | `0x198` | `00802e00 c86b0000` | `90004400 406c0000` | `.byte 0x00, 0x80, 0x2e, 0x00 ; udf #0x6bc8` | `.byte 0x90, 0x00, 0x44, 0x00 ; udf #0x6c40` | File header: two more sections (.umi code, .umid data), new entry point (it starts our code, which calls Qualcomm's own entry point), larger image, and the import, exception and relocation tables copied to .umid and extended |
+| K006 | `0x1a8` | `0x1a8` | `00103f00 cc130000` | `d06c4400 1c140000` | `.byte 0x00, 0x10, 0x3f, 0x00 ; udf #0x13cc` | `.byte 0xd0, 0x6c, 0x44, 0x00 ; udf #0x141c` | File header: two more sections (.umi code, .umid data), new entry point (it starts our code, which calls Qualcomm's own entry point), larger image, and the import, exception and relocation tables copied to .umid and extended |
 | K007 | `0x390` | `0x390` | `00000000` | `2e756d69` | `udf #0` | `ldpsw x14, x29, [x9, #-0x98]` | File header: two more sections (.umi code, .umid data), new entry point (it starts our code, which calls Qualcomm's own entry point), larger image, and the import, exception and relocation tables copied to .umid and extended |
 | K008 | `0x398` | `0x398` | `00000000 00000000 00000000 00000000` | `00900100 00303f00 00900100 00e43200` | `udf #0 ; udf #0 ; udf #0 ; udf #0` | `.byte 0x00, 0x90, 0x01, 0x00 ; .byte 0x00, 0x30, 0x3f, 0x00 ; .byte 0x00, 0x90, 0x01, 0x00 ; .byte 0x00, 0xe4, 0x32, 0x00` | File header: two more sections (.umi code, .umid data), new entry point (it starts our code, which calls Qualcomm's own entry point), larger image, and the import, exception and relocation tables copied to .umid and extended |
 | K010 | `0x3dc` | `0x3dc` | `00000000` | `400000c8` | `udf #0` | `stxr w0, x0, [x2]` | File header: two more sections (.umi code, .umid data), new entry point (it starts our code, which calls Qualcomm's own entry point), larger image, and the import, exception and relocation tables copied to .umid and extended |
@@ -86,9 +90,9 @@ RVA       old       new       new code
 0x0003b4  00000000  20000068  .byte 0x20, 0x00, 0x00, 0x68
 0x0003b8  00000000  2e756d69  ldpsw x14, x29, [x9, #-0x98]
 0x0003bc  00000000  64000000  udf #0x64
-0x0003c0  00000000  d8d00300  .byte 0xd8, 0xd0, 0x03, 0x00
+0x0003c0  00000000  ecc00300  .byte 0xec, 0xc0, 0x03, 0x00
 0x0003c4  00000000  00c04000  .byte 0x00, 0xc0, 0x40, 0x00
-0x0003c8  00000000  00d20300  .byte 0x00, 0xd2, 0x03, 0x00
+0x0003c8  00000000  00c20300  .byte 0x00, 0xc2, 0x03, 0x00
 0x0003cc  00000000  00743400  .byte 0x00, 0x74, 0x34, 0x00
 ```
 
@@ -96,14 +100,14 @@ RVA       old       new       new code
 
 | ID | File offset | RVA | Old hex | New hex | Old code | New code | What it does |
 |---|---|---|---|---|---|---|---|
-| K155 | `0x28e4b8` | `0x3500b8` | `cc468552` | `6cdc8352` | `mov w12, #0x2a36` | `mov w12, #0x1ee3` | SQE firmware length: 7907 words (was 10806) |
-| K167 | `0x295048` | `0x356c48` | `d7bc8652` | `77128552` | `mov w23, #0x35e6` | `mov w23, #0x2893` | GMU firmware length: 10387 words (was 13798) |
+| K160 | `0x28e4b8` | `0x3500b8` | `cc468552` | `6cdc8352` | `mov w12, #0x2a36` | `mov w12, #0x1ee3` | SQE firmware length: 7907 words (was 10806) |
+| K170 | `0x295048` | `0x356c48` | `d7bc8652` | `77128552` | `mov w23, #0x35e6` | `mov w23, #0x2893` | GMU firmware length: 10387 words (was 13798) |
 
-**K080** at file offset `0x1a60c0`, RVA `0x1a84c0`: Adreno 650 GMU firmware over the A690 one, rest filled with zeros
+**K079** at file offset `0x1a60c0`, RVA `0x1a84c0`: Adreno 650 GMU firmware over the A690 one, rest filled with zeros
 
 Whole contents of `a650_gmu.bin`, 55192 bytes of space.
 
-**K081** at file offset `0x200360`, RVA `0x202760`: Adreno 650 SQE (command processor) firmware without its first 4 bytes, rest filled with zeros
+**K080** at file offset `0x200360`, RVA `0x202760`: Adreno 650 SQE (command processor) firmware without its first 4 bytes, rest filled with zeros
 
 Whole contents of `a650_sqe.fw` from byte 4, 43224 bytes of space.
 
@@ -111,12 +115,12 @@ Whole contents of `a650_sqe.fw` from byte 4, 43224 bytes of space.
 
 | ID | File offset | RVA | Old hex | New hex | Old code | New code | What it does |
 |---|---|---|---|---|---|---|---|
-| K065 | `0x88a58` | `0x8a458` | `880e40b9` | `2800a052` | `ldr w8, [x20, #0xc]` | `mov w8, #0x10000` | SMEM chip version = 1.0 |
-| K066 | `0x88a98` | `0x8a498` | `880a40b9` | `28388052` | `ldr w8, [x20, #8]` | `mov w8, #0x1c1` | SMEM chip ID = 449 (SC8280XP) |
-| K067 | `0x88ad8` | `0x8a4d8` | `881640b9` | `280e8052` | `ldr w8, [x20, #0x14]` | `mov w8, #0x71` | SMEM chip family = 113 (SC8280XP) |
-| K120 | `0x283304` | `0x344f04` | `a9a650b9` | `89673618` | `ldr w9, [x21, #0x10a4]` | `ldr w9, #0x3b1bf4` | Tell Windows and the D3D driver the truth: chip 0x50028A |
-| K121 | `0x28330c` | `0x344f0c` | `a8ae50b9` | `48518052` | `ldr w8, [x21, #0x10ac]` | `mov w8, #0x28a` | Tell Windows and the D3D driver: Adreno number 650 |
-| K122 | `0x283314` | `0x344f14` | `a9aa50b9` | `29643618` | `ldr w9, [x21, #0x10a8]` | `ldr w9, #0x3b1b98` | Tell Windows and the D3D driver: chip revision 0x28A0014 |
+| K064 | `0x88a58` | `0x8a458` | `880e40b9` | `2800a052` | `ldr w8, [x20, #0xc]` | `mov w8, #0x10000` | SMEM chip version = 1.0 |
+| K065 | `0x88a98` | `0x8a498` | `880a40b9` | `28388052` | `ldr w8, [x20, #8]` | `mov w8, #0x1c1` | SMEM chip ID = 449 (SC8280XP) |
+| K066 | `0x88ad8` | `0x8a4d8` | `881640b9` | `280e8052` | `ldr w8, [x20, #0x14]` | `mov w8, #0x71` | SMEM chip family = 113 (SC8280XP) |
+| K119 | `0x283304` | `0x344f04` | `a9a650b9` | `89673618` | `ldr w9, [x21, #0x10a4]` | `ldr w9, #0x3b1bf4` | Tell Windows and the D3D driver the truth: chip 0x50028A |
+| K120 | `0x28330c` | `0x344f0c` | `a8ae50b9` | `48518052` | `ldr w8, [x21, #0x10ac]` | `mov w8, #0x28a` | Tell Windows and the D3D driver: Adreno number 650 |
+| K121 | `0x283314` | `0x344f14` | `a9aa50b9` | `29643618` | `ldr w9, [x21, #0x10a8]` | `ldr w9, #0x3b1b98` | Tell Windows and the D3D driver: chip revision 0x28A0014 |
 | K129 | `0x288464` | `0x34a064` | `a9a650b9` | `89dc3318` | `ldr w9, [x21, #0x10a4]` | `ldr w9, #0x3b1bf4` | Tell Windows and the D3D driver the truth: chip 0x50028A |
 | K130 | `0x28846c` | `0x34a06c` | `a8ae50b9` | `48518052` | `ldr w8, [x21, #0x10ac]` | `mov w8, #0x28a` | Tell Windows and the D3D driver: Adreno number 650 |
 | K131 | `0x288474` | `0x34a074` | `a9aa50b9` | `29d93318` | `ldr w9, [x21, #0x10a8]` | `ldr w9, #0x3b1b98` | Tell Windows and the D3D driver: chip revision 0x28A0014 |
@@ -139,36 +143,37 @@ RVA       old       new       new code
 
 | ID | File offset | RVA | Old hex | New hex | Old code | New code | What it does |
 |---|---|---|---|---|---|---|---|
-| K113 | `0x271ac4` | `0x3336c4` | `5ffbff97` | `00008052` | `bl #0x332440` | `mov w0, #0` | Do not wait for an SC8280XP-only ACPI/driver interface (1st wait) |
-| K114 | `0x271b04` | `0x333704` | `effbff97` | `00008052` | `bl #0x3326c0` | `mov w0, #0` | Do not wait for an SC8280XP-only interface (2nd wait) |
-| K116 | `0x271c74` | `0x333874` | `280500f0` | `5e000014` | `adrp x8, #0x3da000` | `b #0x3339ec` | Skip the SC8280XP display controller start-up |
-| K117 | `0x271ed4` | `0x333ad4` | `60023fd6` | `00008052` | `blr x19` | `mov w0, #0` | Skip a call into the display part, report success |
-| K154 | `0x28e15c` | `0x34fd5c` | `5f090171` | `18000014` | `cmp w10, #0x42` | `b #0x34fdbc` | Always take the branch that loads the Adreno 650 family chip ID |
-| K157 | `0x28eaa8` | `0x3506a8` | `36e5ff97` | `00008052` | `bl #0x349b80` | `mov w0, #0` | Skip loading the "zap" security firmware here; UEFI/TrustZone already has it |
+| K112 | `0x271ac4` | `0x3336c4` | `5ffbff97` | `00008052` | `bl #0x332440` | `mov w0, #0` | Do not wait for an SC8280XP-only ACPI/driver interface (1st wait) |
+| K113 | `0x271b04` | `0x333704` | `effbff97` | `00008052` | `bl #0x3326c0` | `mov w0, #0` | Do not wait for an SC8280XP-only interface (2nd wait) |
+| K115 | `0x271c74` | `0x333874` | `280500f0` | `5e000014` | `adrp x8, #0x3da000` | `b #0x3339ec` | Skip the SC8280XP display controller start-up |
+| K116 | `0x271ed4` | `0x333ad4` | `60023fd6` | `00008052` | `blr x19` | `mov w0, #0` | Skip a call into the display part, report success |
+| K159 | `0x28e15c` | `0x34fd5c` | `5f090171` | `18000014` | `cmp w10, #0x42` | `b #0x34fdbc` | Always take the branch that loads the Adreno 650 family chip ID |
+| K162 | `0x28eaa8` | `0x3506a8` | `36e5ff97` | `00008052` | `bl #0x349b80` | `mov w0, #0` | Skip loading the "zap" security firmware here; UEFI/TrustZone already has it |
 
 ### GPU power controller (GMU)
 
 | ID | File offset | RVA | Old hex | New hex | Old code | New code | What it does |
 |---|---|---|---|---|---|---|---|
 | K059 | `0x25b80` | `0x27580` | `21080054` | `41000014` | `b.ne #0x27684` | `b #0x27684` | Skip a GMU register that only exists on SC8280XP (sleep handshake) |
-| K168 | `0x29562c` | `0x35722c` | `c0000054` | `1f2003d5` | `b.eq #0x357244` | `nop` | Take the same path as Qualcomm's SM8250 driver when starting the GPU power controller (GMU/RSCC) |
-| K169 | `0x295638` | `0x357238` | `681e40f9` | `08008052` | `ldr x8, [x19, #0x38]` | `mov w8, #0` | Report the RSCC power block as awake (1/2) |
-| K170 | `0x29563c` | `0x35723c` | `080140b9` | `04000014` | `ldr w8, [x8]` | `b #0x35724c` | Report the RSCC power block as awake (2/2) |
-| K171 | `0x29571c` | `0x35731c` | `e0010054` | `1f2003d5` | `b.eq #0x357358` | `nop` | Take the same path as Qualcomm's SM8250 driver when starting the GPU power controller (GMU/RSCC) |
-| K172 | `0x29579c` | `0x35739c` | `800d0054` | `1f2003d5` | `b.eq #0x35754c` | `nop` | Take the same path as Qualcomm's SM8250 driver when starting the GPU power controller (GMU/RSCC) |
-| K173 | `0x29595c` | `0x35755c` | `691640f9` | `89020132` | `ldr x9, [x19, #0x28]` | `orr w9, w20, #0x80000000` | SM8250 value for the GMU wake-up register (1/2) |
-| K174 | `0x295960` | `0x357560` | `34692ab8` | `09692ab8` | `str w20, [x9, x10]` | `str w9, [x8, x10]` | SM8250 value for the GMU wake-up register (2/2) |
-| K175 | `0x295e1c` | `0x357a1c` | `60000054` | `1f2003d5` | `b.eq #0x357a28` | `nop` | Take the same path as Qualcomm's SM8250 driver when starting the GPU power controller (GMU/RSCC) |
-| K176 | `0x295e84` | `0x357a84` | `e0000054` | `1f2003d5` | `b.eq #0x357aa0` | `nop` | Take the same path as Qualcomm's SM8250 driver when starting the GPU power controller (GMU/RSCC) |
-| K179 | `0x29611c` | `0x357d1c` | `2c5d1853` | `acc0a052` | `lsl w12, w9, #8` | `mov w12, #0x6050000` | Tell the GMU firmware it runs on chip 6.5.0 (Adreno 650) |
-| K180 | `0x2965b0` | `0x3581b0` | `e8015836` | `0f000014` | `tbz w8, #0xb, #0x3581ec` | `b #0x3581ec` | Do not send the ACD table and feature messages: the A650 GMU firmware hangs on them |
-| K181 | `0x296630` | `0x358230` | `88ce57b9` | `89c258b9` | `ldr w8, [x20, #0x17cc]` | `ldr w9, [x20, #0x18c0]` | Ask for the initial power level at first start (1/2) |
-| K182 | `0x296638` | `0x358238` | `09050051` | `1f2003d5` | `sub w9, w8, #1` | `nop` | Ask for the initial power level at first start (2/2) |
-| K183 | `0x296848` | `0x358448` | `61020054` | `13000014` | `b.ne #0x358494` | `b #0x358494` | Skip two GMU registers that only exist on SC8280XP (shutdown) |
+| K171 | `0x29562c` | `0x35722c` | `c0000054` | `1f2003d5` | `b.eq #0x357244` | `nop` | Take the same path as Qualcomm's SM8250 driver when starting the GPU power controller (GMU/RSCC) |
+| K172 | `0x295638` | `0x357238` | `681e40f9` | `08008052` | `ldr x8, [x19, #0x38]` | `mov w8, #0` | Report the RSCC power block as awake (1/2) |
+| K173 | `0x29563c` | `0x35723c` | `080140b9` | `04000014` | `ldr w8, [x8]` | `b #0x35724c` | Report the RSCC power block as awake (2/2) |
+| K174 | `0x29595c` | `0x35755c` | `691640f9` | `89020132` | `ldr x9, [x19, #0x28]` | `orr w9, w20, #0x80000000` | SM8250 value for the GMU wake-up register (1/2) |
+| K175 | `0x295960` | `0x357560` | `34692ab8` | `09692ab8` | `str w20, [x9, x10]` | `str w9, [x8, x10]` | SM8250 value for the GMU wake-up register (2/2) |
+| K176 | `0x295e1c` | `0x357a1c` | `60000054` | `1f2003d5` | `b.eq #0x357a28` | `nop` | Take the same path as Qualcomm's SM8250 driver when starting the GPU power controller (GMU/RSCC) |
+| K177 | `0x295e84` | `0x357a84` | `e0000054` | `1f2003d5` | `b.eq #0x357aa0` | `nop` | Take the same path as Qualcomm's SM8250 driver when starting the GPU power controller (GMU/RSCC) |
+| K180 | `0x29611c` | `0x357d1c` | `2c5d1853` | `acc0a052` | `lsl w12, w9, #8` | `mov w12, #0x6050000` | Tell the GMU firmware it runs on chip 6.5.0 (Adreno 650) |
+| K181 | `0x2965b0` | `0x3581b0` | `e8015836` | `0f000014` | `tbz w8, #0xb, #0x3581ec` | `b #0x3581ec` | Do not send the ACD table and feature messages: the A650 GMU firmware hangs on them |
+| K182 | `0x296630` | `0x358230` | `88ce57b9` | `89c258b9` | `ldr w8, [x20, #0x17cc]` | `ldr w9, [x20, #0x18c0]` | Ask for the initial power level at first start (1/2) |
+| K183 | `0x296638` | `0x358238` | `09050051` | `1f2003d5` | `sub w9, w8, #1` | `nop` | Ask for the initial power level at first start (2/2) |
+| K184 | `0x296848` | `0x358448` | `61020054` | `13000014` | `b.ne #0x358494` | `b #0x358494` | Skip two GMU registers that only exist on SC8280XP (shutdown) |
 | K195 | `0x317898` | `0x3d9498` | `00e10591` | `00010691` | `add x0, x8, #0x178` | `add x0, x8, #0x180` | Look up the "mx.lvl" power rail; SM8250 has no "mxc.lvl" |
 
 ### TrustZone calls
 
+| ID | File offset | RVA | Old hex | New hex | Old code | New code | What it does |
+|---|---|---|---|---|---|---|---|
+| K140 | `0x28d97c` | `0x34f57c` | `15e7ff97 e0020035` | `1e920294 09000014` | `bl #0x3491d0 ; cbnz w0, #0x34f5dc` | `bl #0x3f3df4 ; b #0x34f5a4` | Start the GPU security program (SMC 0x42000205, 13) in our own function S_Secure, only at the first start, and repeat the call if TrustZone was interrupted; then go on with the register clean-up at 0x34F5A4 |
 
 **K027** at file offset `0x99d0`, RVA `0xb3d0`: Ask TrustZone to let the GPU switch its own page tables (SMC 0x42000C1B); without it nothing can be drawn
 
@@ -190,13 +195,10 @@ RVA       old       new       new code
 0x00b404  a84a4079  9fffff17  b #0xb280
 ```
 
-**K139** at file offset `0x28d978`, RVA `0x34f578`: Ask TrustZone to resume the zap shader (SMC 0x42000205, 13), clear the shader power-collapse registers, then jump to 0xB3D0
+**K141** at file offset `0x28d984`, RVA `0x34f584`: Ask TrustZone to resume the zap shader (SMC 0x42000205, 13), clear the shader power-collapse registers, then jump to 0xB3D0
 
 ```
 RVA       old       new       new code
-0x34f578  e00316aa  a04080d2  mov x0, #0x205
-0x34f57c  15e7ff97  0040a8f2  movk x0, #0x4200, lsl #16
-0x34f580  e0020035  210080d2  mov x1, #1
 0x34f584  df2a1ab9  a20180d2  mov x2, #0xd
 0x34f588  252d8052  030080d2  mov x3, #0
 0x34f58c  042d8052  040080d2  mov x4, #0
@@ -226,16 +228,16 @@ RVA       old       new       new code
 | K024 | `0x98e4` | `0xb2e4` | `6b320291 892900a9 082540a9 682500a9` | `c9208d52 c900a072 09f138b9 88110d14` | `add x11, x19, #0x8c ; stp x9, x10, [x12] ; ldp x8, x9, [x8] ; stp x8, x9, [x11]` | `mov w9, #0x6906 ; movk w9, #6, lsl #16 ; str w9, [x8, #0x38f0] ; b #0x34f910` | UCHE_CMDQ_CONFIG = 0x66906 (SM8250 value, A690 uses 0x90) |
 | K056 | `0x1d004` | `0x1ea04` | `e31f40b9` | `03008052` | `ldr w3, [sp, #0x1c]` | `mov w3, #0` | Skip an SC8280XP-only power register write in each submission |
 | K057 | `0x1d07c` | `0x1ea7c` | `03050034` | `28000014` | `cbz w3, #0x1eb1c` | `b #0x1eb1c` | Skip waiting for an SC8280XP-only power register in each submission |
-| K071 | `0x180674` | `0x182a74` | `00024000` | `00023000` | `data` | `data` | PC_DBG_ECO_CNTL (prim FIFO threshold) = 0x300200, the A650 value |
-| K072 | `0x180f34` | `0x183334` | `22222222` | `22222202` | `data` | `data` | Clock gating table: TP0 CNTL (register 0xc0) = 0x02222222, the value of Xiaomi's kernel for the 650 |
-| K073 | `0x180f94` | `0x183394` | `00000000` | `77777777` | `data` | `data` | Clock gating table: TP0 HYST (register 0xe0) = 0x77777777, the value of Xiaomi's kernel for the 650 |
-| K074 | `0x180fa0` | `0x1833a0` | `00000000` | `77777777` | `data` | `data` | Clock gating table: TP0 HYST2 (register 0xe4) = 0x77777777, the value of Xiaomi's kernel for the 650 |
-| K075 | `0x180fac` | `0x1833ac` | `00000000` | `77777777` | `data` | `data` | Clock gating table: TP0 HYST3 (register 0xe8) = 0x77777777, the value of Xiaomi's kernel for the 650 |
-| K076 | `0x180fb8` | `0x1833b8` | `00000000` | `77770700` | `data` | `data` | Clock gating table: TP0 HYST4 (register 0xec) = 0x00077777, the value of Xiaomi's kernel for the 650 |
-| K077 | `0x18103c` | `0x18343c` | `22202205` | `22202225` | `data` | `data` | Clock gating table: RAC CNTL (register 0x104) = 0x25222022, the value of Xiaomi's kernel for the 650 |
-| K078 | `0x181108` | `0x183508` | `82a2a88a` | `82aaa88a` | `data` | `data` | Clock gating table: RBBM_CLOCK_CNTL (register 0xae) = 0x8aa8aa82, the value of Xiaomi's kernel for the 650 |
-| K079 | `0x1811ec` | `0x1835ec` | `00000000` | `03000000` | `data` | `data` | RBBM_GBIF_CLIENT_QOS_CNTL = 3, the A650 value |
-| K092 | `0x233470` | `0x2f5070` | `2881881a` | `1f2003d5` | `csel w8, w9, w8, hi` | `nop` | Use 3-level (39-bit) GPU page tables |
+| K070 | `0x180674` | `0x182a74` | `00024000` | `00023000` | `data` | `data` | PC_DBG_ECO_CNTL (prim FIFO threshold) = 0x300200, the A650 value |
+| K071 | `0x180f34` | `0x183334` | `22222222` | `22222202` | `data` | `data` | Clock gating table: TP0 CNTL (register 0xc0) = 0x02222222, the value of Xiaomi's kernel for the 650 |
+| K072 | `0x180f94` | `0x183394` | `00000000` | `77777777` | `data` | `data` | Clock gating table: TP0 HYST (register 0xe0) = 0x77777777, the value of Xiaomi's kernel for the 650 |
+| K073 | `0x180fa0` | `0x1833a0` | `00000000` | `77777777` | `data` | `data` | Clock gating table: TP0 HYST2 (register 0xe4) = 0x77777777, the value of Xiaomi's kernel for the 650 |
+| K074 | `0x180fac` | `0x1833ac` | `00000000` | `77777777` | `data` | `data` | Clock gating table: TP0 HYST3 (register 0xe8) = 0x77777777, the value of Xiaomi's kernel for the 650 |
+| K075 | `0x180fb8` | `0x1833b8` | `00000000` | `77770700` | `data` | `data` | Clock gating table: TP0 HYST4 (register 0xec) = 0x00077777, the value of Xiaomi's kernel for the 650 |
+| K076 | `0x18103c` | `0x18343c` | `22202205` | `22202225` | `data` | `data` | Clock gating table: RAC CNTL (register 0x104) = 0x25222022, the value of Xiaomi's kernel for the 650 |
+| K077 | `0x181108` | `0x183508` | `82a2a88a` | `82aaa88a` | `data` | `data` | Clock gating table: RBBM_CLOCK_CNTL (register 0xae) = 0x8aa8aa82, the value of Xiaomi's kernel for the 650 |
+| K078 | `0x1811ec` | `0x1835ec` | `00000000` | `03000000` | `data` | `data` | RBBM_GBIF_CLIENT_QOS_CNTL = 3, the A650 value |
+| K091 | `0x233470` | `0x2f5070` | `2881881a` | `1f2003d5` | `csel w8, w9, w8, hi` | `nop` | Use 3-level (39-bit) GPU page tables |
 | K126 | `0x285e6c` | `0x347a6c` | `2a119f1a` | `0a008052` | `csel w10, w9, wzr, ne` | `mov w10, #0` | Do not use the SC8280XP system cache slices |
 | K127 | `0x285eb8` | `0x347ab8` | `282140b9` | `4802a052` | `ldr w8, [x9, #0x20]` | `mov w8, #0x120000` | On-chip tile memory size: 0x120000 = 1152 KB (Adreno 650) instead of 4 MB |
 | K128 | `0x2862a0` | `0x347ea0` | `69011032` | `1f2003d5` | `orr w9, w11, #0x10000` | `nop` | Do not advertise an A690-only feature to the D3D driver |
@@ -245,23 +247,22 @@ RVA       old       new       new code
 | K136 | `0x28cf84` | `0x34eb84` | `6a018052` | `0a008052` | `mov w10, #0xb` | `mov w10, #0` | Leave register protection disabled afterwards: it raised protection errors on the 650 |
 | K137 | `0x28cfcc` | `0x34ebcc` | `840a51b9` | `840c8052` | `ldr w4, [x20, #0x1108]` | `mov w4, #0x64` | Use the 42-register pre-emption save list of the A650 (A690 has 50) |
 | K138 | `0x28d938` | `0x34f538` | `88010034` | `0c000014` | `cbz w8, #0x34f568` | `b #0x34f568` | Skip an SC8280XP step just before the security call |
-| K140 | `0x28d9e8` | `0x34f5e8` | `cd0a3836` | `1f2003d5` | `tbz w13, #7, #0x34f740` | `nop` | System cache (LLCC) at GPU start: always run this block |
-| K141 | `0x28d9ec` | `0x34f5ec` | `c89e50b9` | `c90240f9` | `ldr w8, [x22, #0x109c]` | `ldr x9, [x22]` | System cache (LLCC) at GPU start: address of the GPU registers |
-| K142 | `0x28d9f0` | `0x34f5f0` | `1f01096b` | `0a019ed2` | `cmp w8, w9` | `mov x10, #0xf008` | System cache (LLCC) at GPU start: register GBIF_SCACHE_CNTL1 (0x3C02) |
-| K143 | `0x28d9f4` | `0x34f5f4` | `60070054` | `88318652` | `b.eq #0x34f6e0` | `mov w8, #0x318c` | System cache (LLCC) at GPU start: value 0x00C6318C, low half: all GPU blocks use slice 12 |
-| K144 | `0x28d9f8` | `0x34f5f8` | `89380018` | `c818a072` | `ldr w9, #0x34fd08` | `movk w8, #0xc6, lsl #16` | System cache (LLCC) at GPU start: value, high half |
-| K145 | `0x28d9fc` | `0x34f5fc` | `1f01096b` | `28692ab8` | `cmp w8, w9` | `str w8, [x9, x10]` | System cache (LLCC) at GPU start: write it, as Xiaomi's kernel does with this SMMU type |
-| K146 | `0x28da00` | `0x34f600` | `00070054` | `50000014` | `b.eq #0x34f6e0` | `b #0x34f740` | System cache (LLCC) at GPU start: continue after the block |
-| K147 | `0x28dbc0` | `0x34f7c0` | `2c190012` | `0c028052` | `and w12, w9, #0x7f` | `mov w12, #0x10` | DDR highest bank bit = 16 (this phone's LPDDR5) |
-| K148 | `0x28dcd4` | `0x34f8d4` | `28692ab8` | `1f2003d5` | `str w8, [x9, x10]` | `nop` | Skip a bus-halt register that only exists on SC8280XP |
-| K149 | `0x28dd08` | `0x34f908` | `09128052` | `77eef217` | `mov w9, #0x90` | `b #0xb2e4` | Jump to 0xB2E4: UCHE_CMDQ_CONFIG = 0x66906 |
-| K150 | `0x28dd14` | `0x34f914` | `28016036` | `11000014` | `tbz w8, #0xc, #0x34f938` | `b #0x34f958` | Skip three A690-only shader/cache registers |
-| K151 | `0x28de24` | `0x34fa24` | `61010054` | `1f2003d5` | `b.ne #0x34fa50` | `nop` | Always apply the A650 cache workaround (register 0x3848 = 1) |
-| K152 | `0x28e008` | `0x34fc08` | `a1010054` | `0d000014` | `b.ne #0x34fc3c` | `b #0x34fc3c` | Skip a GMU register read that hangs the SM8250 bus |
-| K156 | `0x28e5d0` | `0x3501d0` | `0b018052` | `8b008052` | `mov w11, #8` | `mov w11, #4` | Memory layout parameter 4 instead of 8 (the A690 is twice as wide) |
-| K158 | `0x28f710` | `0x351310` | `090d10b9` | `1f2003d5` | `str w9, [x8, #0x100c]` | `nop` | Skip a register that only exists on SC8280XP (stop path) |
-| K163 | `0x2919f8` | `0x3535f8` | `0a813991` | `ea0308aa` | `add x10, x8, #0xe60` | `mov x10, x8` | Do not add the A690 bits to PC_DBG_ECO_CNTL |
-| K164 | `0x291c04` | `0x353804` | `16811691` | `16012291` | `add x22, x8, #0x5a0` | `add x22, x8, #0x880` | Use the shorter hardware clock-gating table |
+| K142 | `0x28d9e8` | `0x34f5e8` | `cd0a3836` | `1f2003d5` | `tbz w13, #7, #0x34f740` | `nop` | System cache (LLCC) at GPU start: always run this block |
+| K143 | `0x28d9ec` | `0x34f5ec` | `c89e50b9` | `c90240f9` | `ldr w8, [x22, #0x109c]` | `ldr x9, [x22]` | System cache (LLCC) at GPU start: address of the GPU registers |
+| K144 | `0x28d9f0` | `0x34f5f0` | `1f01096b` | `0a019ed2` | `cmp w8, w9` | `mov x10, #0xf008` | System cache (LLCC) at GPU start: register GBIF_SCACHE_CNTL1 (0x3C02) |
+| K145 | `0x28d9f4` | `0x34f5f4` | `60070054` | `88318652` | `b.eq #0x34f6e0` | `mov w8, #0x318c` | System cache (LLCC) at GPU start: value 0x00C6318C, low half: all GPU blocks use slice 12 |
+| K146 | `0x28d9f8` | `0x34f5f8` | `89380018` | `c818a072` | `ldr w9, #0x34fd08` | `movk w8, #0xc6, lsl #16` | System cache (LLCC) at GPU start: value, high half |
+| K147 | `0x28d9fc` | `0x34f5fc` | `1f01096b` | `28692ab8` | `cmp w8, w9` | `str w8, [x9, x10]` | System cache (LLCC) at GPU start: write it, as Xiaomi's kernel does with this SMMU type |
+| K148 | `0x28da00` | `0x34f600` | `00070054` | `50000014` | `b.eq #0x34f6e0` | `b #0x34f740` | System cache (LLCC) at GPU start: continue after the block |
+| K149 | `0x28dbc0` | `0x34f7c0` | `2c190012` | `0c028052` | `and w12, w9, #0x7f` | `mov w12, #0x10` | DDR highest bank bit = 16 (this phone's LPDDR5) |
+| K150 | `0x28dcd4` | `0x34f8d4` | `28692ab8` | `1f2003d5` | `str w8, [x9, x10]` | `nop` | Skip a bus-halt register that only exists on SC8280XP |
+| K151 | `0x28dd08` | `0x34f908` | `09128052` | `77eef217` | `mov w9, #0x90` | `b #0xb2e4` | Jump to 0xB2E4: UCHE_CMDQ_CONFIG = 0x66906 |
+| K152 | `0x28dd14` | `0x34f914` | `28016036` | `11000014` | `tbz w8, #0xc, #0x34f938` | `b #0x34f958` | Skip three A690-only shader/cache registers |
+| K154 | `0x28de24` | `0x34fa24` | `61010054` | `1f2003d5` | `b.ne #0x34fa50` | `nop` | Always apply the A650 cache workaround (register 0x3848 = 1) |
+| K157 | `0x28e008` | `0x34fc08` | `a1010054` | `0d000014` | `b.ne #0x34fc3c` | `b #0x34fc3c` | Skip a GMU register read that hangs the SM8250 bus |
+| K161 | `0x28e5d0` | `0x3501d0` | `0b018052` | `8b008052` | `mov w11, #8` | `mov w11, #4` | Memory layout parameter 4 instead of 8 (the A690 is twice as wide) |
+| K166 | `0x2919f8` | `0x3535f8` | `0a813991` | `ea0308aa` | `add x10, x8, #0xe60` | `mov x10, x8` | Do not add the A690 bits to PC_DBG_ECO_CNTL |
+| K167 | `0x291c04` | `0x353804` | `16811691` | `16012291` | `add x22, x8, #0x5a0` | `add x22, x8, #0x880` | Use the shorter hardware clock-gating table |
 
 **K022** at file offset `0x9880`, RVA `0xb280`: Two more start-up registers that Qualcomm's SM8250 driver writes: 0x26C8 = 0x3FFFF, 0x2634 = 1
 
@@ -281,15 +282,15 @@ RVA       old       new       new code
 |---|---|---|---|---|---|---|---|
 | K011 | `0x5ed8` | `0x78d8` | `b4000014` | `63000014` | `b #0x7ba8` | `b #0x7a64` | Qualcomm bug: release the mutex when registering the power states fails (was bugcheck 0x20) |
 | K013 | `0x6544` | `0x7f44` | `41010054` | `1f2003d5` | `b.ne #0x7f6c` | `nop` | Keep the GPU in power state F0 |
-| K094 | `0x2583d4` | `0x319fd4` | `c20080d2` | `220080d2` | `mov x2, #6` | `mov x2, #1` | Register the clock steps without needing a power plug-in (PEP) for the GPU |
-| K095 | `0x2688d8` | `0x32a4d8` | `5229ff97` | `00008052` | `bl #0x2f4a20` | `mov w0, #0` | Do not send a component list to the SC8280XP power plug-in |
-| K100 | `0x269e74` | `0x32ba74` | `880240b9` | `217ef317` | `ldr w8, [x20]` | `b #0xb2f8` | Jump to the engine filter at 0xB2F8 |
-| K153 | `0x28e0c0` | `0x34fcc0` | `c65df397` | `1f2003d5` | `bl #0x273d8` | `nop` | Keep the graphics rail on after start |
-| K162 | `0x28ff58` | `0x351b58` | `49038052` | `29008052` | `mov w9, #0x1a` | `mov w9, #1` | Default of the "Preemption" setting: 1 (switch only between whole command buffers) instead of 0x1A (interrupt a frame in the middle). This cured the WebGL Aquarium freeze |
-| K165 | `0x292d00` | `0x354900` | `7f2303d5` | `20008052` | `pacibsp` | `mov w0, #1` | Speed change requests: do nothing, report success; the start speed stays (1/2) |
-| K166 | `0x292d04` | `0x354904` | `f353bda9` | `c0035fd6` | `stp x19, x20, [sp, #-0x30]!` | `ret` | Speed change requests (2/2) |
-| K177 | `0x296008` | `0x357c08` | `4901891a` | `1f2003d5` | `csel w9, w10, w9, eq` | `nop` | No automatic power collapse between frames (1/2) |
-| K178 | `0x296014` | `0x357c14` | `2b01881a` | `eb03082a` | `csel w11, w9, w8, eq` | `mov w11, w8` | No automatic power collapse between frames (2/2) |
+| K093 | `0x2583d4` | `0x319fd4` | `c20080d2` | `220080d2` | `mov x2, #6` | `mov x2, #1` | Register the clock steps without needing a power plug-in (PEP) for the GPU |
+| K094 | `0x2688d8` | `0x32a4d8` | `5229ff97` | `00008052` | `bl #0x2f4a20` | `mov w0, #0` | Do not send a component list to the SC8280XP power plug-in |
+| K099 | `0x269e74` | `0x32ba74` | `880240b9` | `217ef317` | `ldr w8, [x20]` | `b #0xb2f8` | Jump to the engine filter at 0xB2F8 |
+| K158 | `0x28e0c0` | `0x34fcc0` | `c65df397` | `1f2003d5` | `bl #0x273d8` | `nop` | Keep the graphics rail on after start |
+| K165 | `0x28ff58` | `0x351b58` | `49038052` | `29008052` | `mov w9, #0x1a` | `mov w9, #1` | Default of the "Preemption" setting: 1 (switch only between whole command buffers) instead of 0x1A (interrupt a frame in the middle). This cured the WebGL Aquarium freeze |
+| K168 | `0x292d00` | `0x354900` | `7f2303d5` | `20008052` | `pacibsp` | `mov w0, #1` | Do not keep a list of performance counters to restore after a power collapse, which is off here; report success (1/2). It was once taken for the speed change function |
+| K169 | `0x292d04` | `0x354904` | `f353bda9` | `c0035fd6` | `stp x19, x20, [sp, #-0x30]!` | `ret` | Same (2/2) |
+| K178 | `0x296008` | `0x357c08` | `4901891a` | `1f2003d5` | `csel w9, w10, w9, eq` | `nop` | No automatic power collapse between frames (1/2) |
+| K179 | `0x296014` | `0x357c14` | `2b01881a` | `eb03082a` | `csel w11, w9, w8, eq` | `mov w11, w8` | No automatic power collapse between frames (2/2) |
 
 **K025** at file offset `0x98f8`, RVA `0xb2f8`: Engine filter: keep 3D, copy and the video engines; turn off the display blitter, the rotator and engine 3
 
@@ -309,7 +310,7 @@ RVA       old       new       new code
 | ID | File offset | RVA | Old hex | New hex | Old code | New code | What it does |
 |---|---|---|---|---|---|---|---|
 | K054 | `0x1b280` | `0x1cc80` | `bf3f03d5` | `44b9ff17` | `dmb sy` | `b #0xb190` | Jump to the cache flush at 0xB190 |
-| K091 | `0x231218` | `0x2f2e18` | `40000034` | `1f2003d5` | `cbz w0, #0x2f2e20` | `nop` | Keep the UBWCEnable setting at 0. No effect in practice: Qualcomm's own files never set it. Compression of colour and depth inside the GPU is on |
+| K090 | `0x231218` | `0x2f2e18` | `40000034` | `1f2003d5` | `cbz w0, #0x2f2e20` | `nop` | Keep the UBWCEnable setting at 0. No effect in practice: Qualcomm's own files never set it. Compression of colour and depth inside the GPU is on |
 | K132 | `0x28cb18` | `0x34e718` | `a9fa4fb9` | `92f2f217` | `ldr w9, [x21, #0xff8]` | `b #0xb160` | Jump to the cache flush at 0xB160 |
 
 **K017** at file offset `0x9760`, RVA `0xb160`: Flush the 32 KB SQE firmware from the CPU cache before the GPU reads it
@@ -357,11 +358,8 @@ RVA       old       new       new code
 |---|---|---|---|---|---|---|---|
 | K051 | `0x14800` | `0x16200` | `7f2303d5` | `00008052` | `pacibsp` | `mov w0, #0` | No register snapshot after a hang: reading it froze the bus (1/2) |
 | K052 | `0x14804` | `0x16204` | `f353bba9` | `c0035fd6` | `stp x19, x20, [sp, #-0x50]!` | `ret` | No register snapshot after a hang (2/2) |
-| K060 | `0x2625c` | `0x27c5c` | `480d0034` | `6a000014` | `cbz w8, #0x27e04` | `b #0x27e04` | Report success for "GMU, wake up" on a warm reset, where it can never answer |
-| K159 | `0x28f714` | `0x351314` | `0a018052` | `2a008052` | `mov w10, #8` | `mov w10, #1` | Use the cold-boot start-up path after a GPU reset |
-| K160 | `0x28f720` | `0x351320` | `e658f397` | `1f2003d5` | `bl #0x276b8` | `nop` | Do not put the GMU to sleep while stopping for a reset |
-| K161 | `0x28f81c` | `0x35141c` | `81070054` | `3c000014` | `b.ne #0x35150c` | `b #0x35150c` | Skip waiting for an SC8280XP bus-halt register during reset (it never answers) |
-| K184 | `0x2976c0` | `0x3592c0` | `14008052` | `34008052` | `mov w20, #0` | `mov w20, #1` | Do not treat a missing "GMU start" answer after a reset as fatal |
+| K139 | `0x28d974` | `0x34f574` | `69030035` | `1f2003d5` | `cbnz w9, #0x34f5e0` | `nop` | A GPU reset takes the same way as the first start here. Our code at 0xB3D0 then does not ask the security firmware a second time, which would stop the phone |
+| K163 | `0x28f81c` | `0x35141c` | `81070054` | `3c000014` | `b.ne #0x35150c` | `b #0x35150c` | Skip waiting for an SC8280XP bus-halt register during reset (it never answers) |
 
 ### Qualcomm's SC8280XP display code off
 
@@ -381,35 +379,35 @@ RVA       old       new       new code
 | K043 | `0x13220` | `0x14c20` | `e80702f9` | `1f2003d5` | `str x8, [sp, #0x408]` | `nop` | Remove one of Qualcomm's display functions from the table given to Windows; umi-display.sys supplies the display functions |
 | K044 | `0x1327c` | `0x14c7c` | `e90b02f9 e80f02f9` | `1f2003d5 1f2003d5` | `str x9, [sp, #0x410] ; str x8, [sp, #0x418]` | `nop ; nop` | Remove one of Qualcomm's display functions from the table given to Windows; umi-display.sys supplies the display functions |
 | K045 | `0x13294` | `0x14c94` | `e91302f9` | `1f2003d5` | `str x9, [sp, #0x420]` | `nop` | Remove one of Qualcomm's display functions from the table given to Windows; umi-display.sys supplies the display functions |
-| K093 | `0x235938` | `0x2f7538` | `7f2303d5 f353bfa9 fd7bbea9 fd030091` | `9f5000f9 9f5400f9 00008052 c0035fd6` | `pacibsp ; stp x19, x20, [sp, #-0x10]! ; stp x29, x30, [sp, #-0x20]! ; mov x29, sp` | `str xzr, [x4, #0xa0] ; str xzr, [x4, #0xa8] ; mov w0, #0 ; ret` | Screen surfaces: no address reservation in Qualcomm's display page table, return success |
-| K096 | `0x269098` | `0x32ac98` | `1c2d0094` | `00008052` | `bl #0x336108` | `mov w0, #0` | mov w0, #0 (do not acquire the POST framebuffer) |
-| K097 | `0x2698b4` | `0x32b4b4` | `89f20a91` | `08008052` | `add x9, x20, #0x2bc` | `mov w8, #0` | Report 0 screens from this driver (1/2) |
-| K098 | `0x2698b8` | `0x32b4b8` | `892100b4` | `25000014` | `cbz x9, #0x32b8e8` | `b #0x32b54c` | Report 0 screens (2/2) |
-| K099 | `0x2699c8` | `0x32b5c8` | `290300b9` | `3f0300b9` | `str w9, [x25]` | `str wzr, [x25]` | Report 0 child devices |
-| K101 | `0x26b0d4` | `0x32ccd4` | `b30a40f9` | `09000014` | `ldr x19, [x21, #0x10]` | `b #0x32ccf8` | b not-supported (I2C interface, display only) |
-| K102 | `0x26b16c` | `0x32cd6c` | `e10315aa` | `e3ffff17` | `mov x1, x21` | `b #0x32ccf8` | b not-supported (BRIGHTNESS interface, display only) |
-| K103 | `0x26b1d0` | `0x32cdd0` | `e10315aa` | `caffff17` | `mov x1, x21` | `b #0x32ccf8` | b not-supported (BRIGHTNESS_2 interface, display only) |
-| K104 | `0x26b234` | `0x32ce34` | `c0225ef9` | `b1ffff17` | `ldr x0, [x22, #0x3c40]` | `b #0x32ccf8` | b not-supported (BRIGHTNESS_3 interface, display only) |
-| K105 | `0x26b2dc` | `0x32cedc` | `e10315aa` | `87ffff17` | `mov x1, x21` | `b #0x32ccf8` | b not-supported (OPM interface, display only) |
-| K106 | `0x26b340` | `0x32cf40` | `e10315aa` | `6effff17` | `mov x1, x21` | `b #0x32ccf8` | b not-supported (OPM_2 interface, display only) |
-| K107 | `0x26ba7c` | `0x32d67c` | `a8225ef9` | `08000014` | `ldr x8, [x21, #0x3c40]` | `b #0x32d69c` | Do not touch the display object, which does not exist here |
-| K108 | `0x26bd88` | `0x32d988` | `a8225ef9 c81e00b4` | `38008052 15000014` | `ldr x8, [x21, #0x3c40] ; cbz x8, #0x32dd64` | `mov w24, #1 ; b #0x32d9e0` | Do not touch the display object, which does not exist here |
-| K109 | `0x26be08` | `0x32da08` | `ac325ef9` | `10000014` | `ldr x12, [x21, #0x3c60]` | `b #0x32da48` | Do not touch the display object, which does not exist here |
-| K110 | `0x26c06c` | `0x32dc6c` | `890240f9` | `06000014` | `ldr x9, [x20]` | `b #0x32dc84` | Do not touch the display object, which does not exist here |
-| K111 | `0x2703cc` | `0x331fcc` | `59a60094` | `00008052` | `bl #0x35b930` | `mov w0, #0` | Skip creating Qualcomm's display (MDP) object |
-| K112 | `0x2718dc` | `0x3334dc` | `41080034` | `42000014` | `cbz w1, #0x3335e4` | `b #0x3335e4` | b past framebuffer map |
-| K115 | `0x271b5c` | `0x33375c` | `57a10094` | `00008052` | `bl #0x35bcb8` | `mov w0, #0` | Skip starting Qualcomm's display object |
-| K118 | `0x271f84` | `0x333b84` | `aae20a91` | `1b5c88d2` | `add x10, x21, #0x2b8` | `mov x27, #0x42e0` | Skip the display part of start-up (1/2) |
-| K119 | `0x271f88` | `0x333b88` | `2a2500b4` | `7b000014` | `cbz x10, #0x33402c` | `b #0x333d74` | Skip the display part of start-up (2/2) |
+| K092 | `0x235938` | `0x2f7538` | `7f2303d5 f353bfa9 fd7bbea9 fd030091` | `9f5000f9 9f5400f9 00008052 c0035fd6` | `pacibsp ; stp x19, x20, [sp, #-0x10]! ; stp x29, x30, [sp, #-0x20]! ; mov x29, sp` | `str xzr, [x4, #0xa0] ; str xzr, [x4, #0xa8] ; mov w0, #0 ; ret` | Screen surfaces: no address reservation in Qualcomm's display page table, return success |
+| K095 | `0x269098` | `0x32ac98` | `1c2d0094` | `00008052` | `bl #0x336108` | `mov w0, #0` | mov w0, #0 (do not acquire the POST framebuffer) |
+| K096 | `0x2698b4` | `0x32b4b4` | `89f20a91` | `08008052` | `add x9, x20, #0x2bc` | `mov w8, #0` | Report 0 screens from this driver (1/2) |
+| K097 | `0x2698b8` | `0x32b4b8` | `892100b4` | `25000014` | `cbz x9, #0x32b8e8` | `b #0x32b54c` | Report 0 screens (2/2) |
+| K098 | `0x2699c8` | `0x32b5c8` | `290300b9` | `3f0300b9` | `str w9, [x25]` | `str wzr, [x25]` | Report 0 child devices |
+| K100 | `0x26b0d4` | `0x32ccd4` | `b30a40f9` | `09000014` | `ldr x19, [x21, #0x10]` | `b #0x32ccf8` | b not-supported (I2C interface, display only) |
+| K101 | `0x26b16c` | `0x32cd6c` | `e10315aa` | `e3ffff17` | `mov x1, x21` | `b #0x32ccf8` | b not-supported (BRIGHTNESS interface, display only) |
+| K102 | `0x26b1d0` | `0x32cdd0` | `e10315aa` | `caffff17` | `mov x1, x21` | `b #0x32ccf8` | b not-supported (BRIGHTNESS_2 interface, display only) |
+| K103 | `0x26b234` | `0x32ce34` | `c0225ef9` | `b1ffff17` | `ldr x0, [x22, #0x3c40]` | `b #0x32ccf8` | b not-supported (BRIGHTNESS_3 interface, display only) |
+| K104 | `0x26b2dc` | `0x32cedc` | `e10315aa` | `87ffff17` | `mov x1, x21` | `b #0x32ccf8` | b not-supported (OPM interface, display only) |
+| K105 | `0x26b340` | `0x32cf40` | `e10315aa` | `6effff17` | `mov x1, x21` | `b #0x32ccf8` | b not-supported (OPM_2 interface, display only) |
+| K106 | `0x26ba7c` | `0x32d67c` | `a8225ef9` | `08000014` | `ldr x8, [x21, #0x3c40]` | `b #0x32d69c` | Do not touch the display object, which does not exist here |
+| K107 | `0x26bd88` | `0x32d988` | `a8225ef9 c81e00b4` | `38008052 15000014` | `ldr x8, [x21, #0x3c40] ; cbz x8, #0x32dd64` | `mov w24, #1 ; b #0x32d9e0` | Do not touch the display object, which does not exist here |
+| K108 | `0x26be08` | `0x32da08` | `ac325ef9` | `10000014` | `ldr x12, [x21, #0x3c60]` | `b #0x32da48` | Do not touch the display object, which does not exist here |
+| K109 | `0x26c06c` | `0x32dc6c` | `890240f9` | `06000014` | `ldr x9, [x20]` | `b #0x32dc84` | Do not touch the display object, which does not exist here |
+| K110 | `0x2703cc` | `0x331fcc` | `59a60094` | `00008052` | `bl #0x35b930` | `mov w0, #0` | Skip creating Qualcomm's display (MDP) object |
+| K111 | `0x2718dc` | `0x3334dc` | `41080034` | `42000014` | `cbz w1, #0x3335e4` | `b #0x3335e4` | b past framebuffer map |
+| K114 | `0x271b5c` | `0x33375c` | `57a10094` | `00008052` | `bl #0x35bcb8` | `mov w0, #0` | Skip starting Qualcomm's display object |
+| K117 | `0x271f84` | `0x333b84` | `aae20a91` | `1b5c88d2` | `add x10, x21, #0x2b8` | `mov x27, #0x42e0` | Skip the display part of start-up (1/2) |
+| K118 | `0x271f88` | `0x333b88` | `2a2500b4` | `7b000014` | `cbz x10, #0x33402c` | `b #0x333d74` | Skip the display part of start-up (2/2) |
 
 ### Hook for umi-display.sys
 
 | ID | File offset | RVA | Old hex | New hex | Old code | New code | What it does |
 |---|---|---|---|---|---|---|---|
 | K046 | `0x13344` | `0x14d44` | `c74b0594` | `77d8ff97` | `bl #0x167c60` | `bl #0xaf20` | Call DxgkInitialize through the hook at 0xAF20 |
-| K061 | `0x437c0` | `0x451c0` | `e82740b9` | `04e50414` | `ldr w8, [sp, #0x24]` | `b #0x17e5d0` | Hook for our video translation: end of the video interrupt |
-| K062 | `0x57b30` | `0x59530` | `7f2303d5` | `20940414` | `pacibsp` | `b #0x17e5b0` | Hook for our video translation: read a reply of the video firmware |
-| K063 | `0x57f70` | `0x59970` | `7f2303d5` | `08930414` | `pacibsp` | `b #0x17e590` | Hook for our video translation: write a command to the video firmware |
+| K060 | `0x437c0` | `0x451c0` | `e82740b9` | `04e50414` | `ldr w8, [sp, #0x24]` | `b #0x17e5d0` | Hook for our video translation: end of the video interrupt |
+| K061 | `0x57b30` | `0x59530` | `7f2303d5` | `20940414` | `pacibsp` | `b #0x17e5b0` | Hook for our video translation: read a reply of the video firmware |
+| K062 | `0x57f70` | `0x59970` | `7f2303d5` | `08930414` | `pacibsp` | `b #0x17e590` | Hook for our video translation: write a command to the video firmware |
 
 **K016** at file offset `0x9520`, RVA `0xaf20`: If umi-display.sys is loaded, call its HookInit(driver, registry path, data, DxgkInitialize); otherwise go straight to DxgkInitialize
 
@@ -424,7 +422,7 @@ RVA       old       new       new code
 0x00af38  fb2b00f9  4a730514  b #0x167c60
 ```
 
-**K068** at file offset `0x17cb90`, RVA `0x17e590`: Small stub in unused space: call our "write command" function if it is there, else the original
+**K067** at file offset `0x17cb90`, RVA `0x17e590`: Small stub in unused space: call our "write command" function if it is there, else the original
 
 ```
 RVA       old       new       new code
@@ -436,7 +434,7 @@ RVA       old       new       new code
 0x17e5a4  00000000  f46cfb17  b #0x59974
 ```
 
-**K069** at file offset `0x17cbb0`, RVA `0x17e5b0`: Small stub: the same for "read reply"
+**K068** at file offset `0x17cbb0`, RVA `0x17e5b0`: Small stub: the same for "read reply"
 
 ```
 RVA       old       new       new code
@@ -448,7 +446,7 @@ RVA       old       new       new code
 0x17e5c4  00000000  dc6bfb17  b #0x59534
 ```
 
-**K070** at file offset `0x17cbd0`, RVA `0x17e5d0`: Small stub: the same for the video interrupt
+**K069** at file offset `0x17cbd0`, RVA `0x17e5d0`: Small stub: the same for the video interrupt
 
 ```
 RVA       old       new       new code
@@ -474,8 +472,13 @@ RVA       old       new       new code
 | K053 | `0x154b8` | `0x16eb8` | `f40301aa` | `34d1ff17` | `mov x20, x1` | `b #0xb388` | Count: SubmitCommandVirtual (jump into 0xB320) |
 | K055 | `0x1bedc` | `0x1d8dc` | `e83700b9` | `a1b6ff17` | `str w8, [sp, #0x34]` | `b #0xb360` | Count: command processor interrupt (jump into 0xB320) |
 | K058 | `0x1db00` | `0x1f500` | `e91300b9` | `94afff17` | `str w9, [sp, #0x10]` | `b #0xb350` | Count: GMU interrupt (jump into 0xB320) |
-| K123 | `0x283bec` | `0x3457ec` | `93a648f9` | `2517f317` | `ldr x19, [x20, #0x1148]` | `b #0xb480` | Before stopping for a reset: save the GPU state (jump to 0xB480) |
-| K124 | `0x283dcc` | `0x3459cc` | `030080d2` | `3316f317` | `mov x3, #0` | `b #0xb298` | Put the saved GPU state in the bugcheck arguments (jump to 0xB298) |
+| K122 | `0x283bec` | `0x3457ec` | `93a648f9` | `2517f317` | `ldr x19, [x20, #0x1148]` | `b #0xb480` | Before stopping for a reset: save the GPU state (jump to 0xB480) |
+| K123 | `0x283dcc` | `0x3459cc` | `030080d2` | `3316f317` | `mov x3, #0` | `b #0xb298` | Put the saved GPU state in the bugcheck arguments (jump to 0xB298) |
+| K124 | `0x283df4` | `0x3459f4` | `1b1a0094` | `a0b80294` | `bl #0x34c260` | `bl #0x3f3c74` | Step of a start or reset (queues): goes through our function, which notes the step in the log |
+| K153 | `0x28ddc0` | `0x34f9c0` | `2c0f0094` | `dd900294` | `bl #0x353670` | `bl #0x3f3d34` | Step of a start or reset (memory registers): goes through our function, which notes the step in the log |
+| K155 | `0x28df60` | `0x34fb60` | `e4fbff97` | `288d0294` | `bl #0x34eaf0` | `bl #0x3f3000` | Step of a start or reset (register protection): goes through our function, which notes the step in the log |
+| K156 | `0x28df8c` | `0x34fb8c` | `71faff97` | `da8f0294` | `bl #0x34e550` | `bl #0x3f3af4` | Step of a start or reset (command processor): goes through our function, which notes the step in the log |
+| K164 | `0x28f9a4` | `0x3515a4` | `83feff97` | `84890294` | `bl #0x350fb0` | `bl #0x3f3bb4` | Step of a start or reset (interrupts): goes through our function, which notes the step in the log |
 
 **K019** at file offset `0x97d0`, RVA `0xb1d0`: Log one line through a function pointer at 0x2E7F08 (empty = no log)
 
@@ -685,16 +688,16 @@ RVA       old       new       new code
 | ID | File offset | RVA | Old hex | New hex | Old code | New code | What it does |
 |---|---|---|---|---|---|---|---|
 | K014 | `0x8090` | `0x9a90` | `881640f9` | `08000014` | `ldr x8, [x20, #0x28]` | `b #0x9ab0` | Requests to a lower driver: if its object is missing, return an error instead of using address 0 (blue screen 0x7E in boot #212, after the video firmware had stopped). Written over the arguments of a log call |
-| K064 | `0x695bc` | `0x6afbc` | `698e6af9 c80a40b9 281100b9` | `c90a40b9 29050011 091100b9` | `ldr x9, [x19, #0x5518] ; ldr w8, [x22, #8] ; str w8, [x9, #0x10]` | `ldr w9, [x22, #8] ; add w9, w9, #1 ; str w9, [x8, #0x10]` | D3D12 decoding uses one more buffer (type 0xD). This firmware wants its size to be larger than what it needs, the driver reports exactly that size: report one byte more. The memory itself is a whole number of pages and does not change |
-| K082 | `0x21dbe0` | `0x21ffe0` | `05000000` | `04000000` | `udf #5` | `udf #4` | Video SMMU table for video hardware 6.1.0: the four contexts of the SM8250 (banks 10, 12, 11, 13) instead of the five of the SC8280XP (10, 14, 12, 15, 59). Copied from the driver's own table at 0x220400, count 4 |
-| K083 | `0x21dc44` | `0x220044` | `0e000000` | `0c000000` | `udf #0xe` | `udf #0xc` | Video SMMU table for video hardware 6.1.0: the four contexts of the SM8250 (banks 10, 12, 11, 13) instead of the five of the SC8280XP (10, 14, 12, 15, 59). Copied from the driver's own table at 0x220400, count 4 |
-| K084 | `0x21dc4c` | `0x22004c` | `00006000 0000a0df` | `00005000 0000b0df` | `.byte 0x00, 0x00, 0x60, 0x00 ; .byte 0x00, 0x00, 0xa0, 0xdf` | `.byte 0x00, 0x00, 0x50, 0x00 ; .byte 0x00, 0x00, 0xb0, 0xdf` | Video SMMU table for video hardware 6.1.0: the four contexts of the SM8250 (banks 10, 12, 11, 13) instead of the five of the SC8280XP (10, 14, 12, 15, 59). Copied from the driver's own table at 0x220400, count 4 |
-| K085 | `0x21dc8c` | `0x22008c` | `0c000000` | `0b000000` | `udf #0xc` | `udf #0xb` | Video SMMU table for video hardware 6.1.0: the four contexts of the SM8250 (banks 10, 12, 11, 13) instead of the five of the SC8280XP (10, 14, 12, 15, 59). Copied from the driver's own table at 0x220400, count 4 |
-| K086 | `0x21dc94` | `0x220094` | `00006000 0000a0df` | `00005000 0000b0df` | `.byte 0x00, 0x00, 0x60, 0x00 ; .byte 0x00, 0x00, 0xa0, 0xdf` | `.byte 0x00, 0x00, 0x50, 0x00 ; .byte 0x00, 0x00, 0xb0, 0xdf` | Video SMMU table for video hardware 6.1.0: the four contexts of the SM8250 (banks 10, 12, 11, 13) instead of the five of the SC8280XP (10, 14, 12, 15, 59). Copied from the driver's own table at 0x220400, count 4 |
-| K087 | `0x21dcd4` | `0x2200d4` | `0f000000` | `0d000000` | `udf #0xf` | `udf #0xd` | Video SMMU table for video hardware 6.1.0: the four contexts of the SM8250 (banks 10, 12, 11, 13) instead of the five of the SC8280XP (10, 14, 12, 15, 59). Copied from the driver's own table at 0x220400, count 4 |
-| K088 | `0x21dd14` | `0x220114` | `05000000` | `00000000` | `udf #5` | `udf #0` | Video SMMU table for video hardware 6.1.0: the four contexts of the SM8250 (banks 10, 12, 11, 13) instead of the five of the SC8280XP (10, 14, 12, 15, 59). Copied from the driver's own table at 0x220400, count 4 |
-| K089 | `0x21dd1c` | `0x22011c` | `3b000000` | `00000000` | `udf #0x3b` | `udf #0` | Video SMMU table for video hardware 6.1.0: the four contexts of the SM8250 (banks 10, 12, 11, 13) instead of the five of the SC8280XP (10, 14, 12, 15, 59). Copied from the driver's own table at 0x220400, count 4 |
-| K090 | `0x21dd24` | `0x220124` | `00008025 000080ba` | `00000000 00000000` | `cmpge p0.s, p0/z, z0.s, #0 ; .byte 0x00, 0x00, 0x80, 0xba` | `udf #0 ; udf #0` | Video SMMU table for video hardware 6.1.0: the four contexts of the SM8250 (banks 10, 12, 11, 13) instead of the five of the SC8280XP (10, 14, 12, 15, 59). Copied from the driver's own table at 0x220400, count 4 |
+| K063 | `0x695bc` | `0x6afbc` | `698e6af9 c80a40b9 281100b9` | `c90a40b9 29050011 091100b9` | `ldr x9, [x19, #0x5518] ; ldr w8, [x22, #8] ; str w8, [x9, #0x10]` | `ldr w9, [x22, #8] ; add w9, w9, #1 ; str w9, [x8, #0x10]` | D3D12 decoding uses one more buffer (type 0xD). This firmware wants its size to be larger than what it needs, the driver reports exactly that size: report one byte more. The memory itself is a whole number of pages and does not change |
+| K081 | `0x21dbe0` | `0x21ffe0` | `05000000` | `04000000` | `udf #5` | `udf #4` | Video SMMU table for video hardware 6.1.0: the four contexts of the SM8250 (banks 10, 12, 11, 13) instead of the five of the SC8280XP (10, 14, 12, 15, 59). Copied from the driver's own table at 0x220400, count 4 |
+| K082 | `0x21dc44` | `0x220044` | `0e000000` | `0c000000` | `udf #0xe` | `udf #0xc` | Video SMMU table for video hardware 6.1.0: the four contexts of the SM8250 (banks 10, 12, 11, 13) instead of the five of the SC8280XP (10, 14, 12, 15, 59). Copied from the driver's own table at 0x220400, count 4 |
+| K083 | `0x21dc4c` | `0x22004c` | `00006000 0000a0df` | `00005000 0000b0df` | `.byte 0x00, 0x00, 0x60, 0x00 ; .byte 0x00, 0x00, 0xa0, 0xdf` | `.byte 0x00, 0x00, 0x50, 0x00 ; .byte 0x00, 0x00, 0xb0, 0xdf` | Video SMMU table for video hardware 6.1.0: the four contexts of the SM8250 (banks 10, 12, 11, 13) instead of the five of the SC8280XP (10, 14, 12, 15, 59). Copied from the driver's own table at 0x220400, count 4 |
+| K084 | `0x21dc8c` | `0x22008c` | `0c000000` | `0b000000` | `udf #0xc` | `udf #0xb` | Video SMMU table for video hardware 6.1.0: the four contexts of the SM8250 (banks 10, 12, 11, 13) instead of the five of the SC8280XP (10, 14, 12, 15, 59). Copied from the driver's own table at 0x220400, count 4 |
+| K085 | `0x21dc94` | `0x220094` | `00006000 0000a0df` | `00005000 0000b0df` | `.byte 0x00, 0x00, 0x60, 0x00 ; .byte 0x00, 0x00, 0xa0, 0xdf` | `.byte 0x00, 0x00, 0x50, 0x00 ; .byte 0x00, 0x00, 0xb0, 0xdf` | Video SMMU table for video hardware 6.1.0: the four contexts of the SM8250 (banks 10, 12, 11, 13) instead of the five of the SC8280XP (10, 14, 12, 15, 59). Copied from the driver's own table at 0x220400, count 4 |
+| K086 | `0x21dcd4` | `0x2200d4` | `0f000000` | `0d000000` | `udf #0xf` | `udf #0xd` | Video SMMU table for video hardware 6.1.0: the four contexts of the SM8250 (banks 10, 12, 11, 13) instead of the five of the SC8280XP (10, 14, 12, 15, 59). Copied from the driver's own table at 0x220400, count 4 |
+| K087 | `0x21dd14` | `0x220114` | `05000000` | `00000000` | `udf #5` | `udf #0` | Video SMMU table for video hardware 6.1.0: the four contexts of the SM8250 (banks 10, 12, 11, 13) instead of the five of the SC8280XP (10, 14, 12, 15, 59). Copied from the driver's own table at 0x220400, count 4 |
+| K088 | `0x21dd1c` | `0x22011c` | `3b000000` | `00000000` | `udf #0x3b` | `udf #0` | Video SMMU table for video hardware 6.1.0: the four contexts of the SM8250 (banks 10, 12, 11, 13) instead of the five of the SC8280XP (10, 14, 12, 15, 59). Copied from the driver's own table at 0x220400, count 4 |
+| K089 | `0x21dd24` | `0x220124` | `00008025 000080ba` | `00000000 00000000` | `cmpge p0.s, p0/z, z0.s, #0 ; .byte 0x00, 0x00, 0x80, 0xba` | `udf #0 ; udf #0` | Video SMMU table for video hardware 6.1.0: the four contexts of the SM8250 (banks 10, 12, 11, 13) instead of the five of the SC8280XP (10, 14, 12, 15, 59). Copied from the driver's own table at 0x220400, count 4 |
 | K185 | `0x2c32d4` | `0x384ed4` | `09050832` | `09010832` | `orr w9, w8, #0x3000000` | `orr w9, w8, #0x1000000` | Ordinary picture buffers use the common non-secure SMMU context; the SM8250 has no separate one for them |
 | K186 | `0x2c88c0` | `0x38a4c0` | `287c7836` | `1f2003d5` | `tbz w8, #0xf, #0x38b444` | `nop` | Always allocate the decode statistics buffer, not only in debug mode: this firmware writes to address 0 and crashes without it |
 | K187 | `0x2c88c8` | `0x38a4c8` | `c96a69b8` | `09088052` | `ldr w9, [x22, x9]` | `mov w9, #0x40` | Decode statistics buffer for 64 pictures of 160 bytes (the firmware wants at least 32) |
@@ -1095,6 +1098,204 @@ RVA       old       new       new code
 | P001 | `0x86eb18` | `0x86f718` | `a8060035` | `35000014` | `cbnz w8, #0x86f7ec` | `b #0x86f7ec` | Shader compiler: read the values of a structured/raw buffer one by one (the 650 returns only the first value of a joined read), arm64 copy |
 | P002 | `0x1468564` | `0x1469164` | `a8060035` | `35000014` | `cbnz w8, #0x1469238` | `b #0x1469238` | Shader compiler: read the values of a structured/raw buffer one by one (the 650 returns only the first value of a joined read), arm64ec copy (x64 programs) |
 
+## qcdx11arm32um8280.dll
+
+### 32-bit programs (the D and P numbers name the same change in the 64-bit files)
+
+| ID | File offset | RVA | Old hex | New hex | Old code | New code | What it does |
+|---|---|---|---|---|---|---|---|
+| F001 | `0x200` | `0x200` | `ac910e00` | `cc910e00` | `data` | `data` | File header: the code section now also covers the added code |
+| F003 | `0x18c6e` | `0x1986e` | `33445a1e 734202ea 0308` | `d0f09dbc 00bf00bf 00bf` | `add r3, r6 ; subs r2, r3, #1 ; rsbs r3, r6, #0 ; and.w r8, r2, r3` | `b.w #0xea1ac ; nop ; nop ; nop` | First tile width tried: window width rounded up to a multiple of the step by division (the original mask only works for powers of two) (D002-D006) |
+| F004 | `0x18ee0` | `0x19ae0` | `03445a1e 434202ea 0307` | `d0f06cbb 00bf00bf 00bf` | `add r3, r0 ; subs r2, r3, #1 ; rsbs r3, r0, #0 ; and.w r7, r2, r3` | `b.w #0xea1bc ; nop ; nop ; nop` | First tile width tried: window width rounded up to a multiple of the step by division (the original mask only works for powers of two) (D007-D010) |
+| F005 | `0x35dc0` | `0x369c0` | `9124` | `3024` | `movs r4, #0x91` | `movs r4, #0x30` | Fill and copy D24S8 as ordinary RGBA8 (0x30) instead of the special format 0x91 (D011, D012, D036-D039) |
+| F006 | `0x39a32` | `0x3a632` | `9124` | `3024` | `movs r4, #0x91` | `movs r4, #0x30` | Fill and copy D24S8 as ordinary RGBA8 (0x30) instead of the special format 0x91 (D011, D012, D036-D039) |
+| F007 | `0x4259a` | `0x4319a` | `8450` | `00bf` | `str r4, [r0, r2]` | `nop` | VPC_DBG_ECO_CNTL = 0x02000000 (D013) |
+| F008 | `0x425a4` | `0x431a4` | `13f0040f 01d040f8 02e0` | `4ff00073 835000bf 00bf` | `tst.w r3, #4 ; beq #0x431ae ; str.w lr, [r0, r2]` | `mov.w r3, #0x2000000 ; str r3, [r0, r2] ; nop ; nop` | VPC_DBG_ECO_CNTL = 0x02000000 (D013) |
+| F009 | `0x42766` | `0x43366` | `05d0c359 2b43c351 0020bde8 f88f0020 bde8f88f` | `04d048f2 0003c0f2 0013c351 0020bde8 f88f00bf` | `beq #0x43374 ; ldr r3, [r0, r7] ; orrs r3, r5 ; str r3, [r0, r7] ; movs r0, #0 ; pop.w {r3, r4, r5, r6, r7, r8, sb, sl, fp, pc} ; movs r0, #0 ; pop.w {r3, r4, r5, r6, r7, r8, sb, sl, fp, pc}` | `beq #0x43372 ; movw r3, #0x8000 ; movt r3, #0x100 ; str r3, [r0, r7] ; movs r0, #0 ; pop.w {r3, r4, r5, r6, r7, r8, sb, sl, fp, pc} ; nop` | TPL1_DBG_ECO_CNTL = 0x01008000 (D014) |
+| F011 | `0x452ac` | `0x45eac` | `08d1` | `02d1` | `bne #0x45ec0` | `bne #0x45eb4` | Same size in the RB_CCU_CNTL value (D016) |
+| F012 | `0x452b4` | `0x45eb4` | `4ff48023` | `4ff44033` | `mov.w r3, #0x40000` | `mov.w r3, #0x30000` | Same size in the RB_CCU_CNTL value (D017) |
+| F013 | `0x4f132` | `0x4fd32` | `7bb9` | `00bf` | `cbnz r3, #0x4fd54` | `nop` | Never compress 24-bit depth (D018) |
+| F014 | `0x4f138` | `0x4fd38` | `0cd0` | `00bf` | `beq #0x4fd54` | `nop` | Never compress 24-bit depth (D018) |
+| F015 | `0x56ec6` | `0x57ac6` | `21d1` | `13d1` | `bne #0x57b0c` | `bne #0x57af0` | Take 3 x 64 KB of tile memory for the colour/depth cache (D019) |
+| F016 | `0x56ef0` | `0x57af0` | `4ff48022` | `4ff44032` | `mov.w r2, #0x40000` | `mov.w r2, #0x30000` | Take 3 x 64 KB of tile memory for the colour/depth cache (D020) |
+| F017 | `0x57428` | `0x58028` | `3f4b9d42 4bd05545 75d1` | `4ff47073 a36400f0 4ab8` | `ldr r3, [pc, #0xfc] ; cmp r5, r3 ; beq #0x580c6 ; cmp r5, sl ; bne #0x5811e` | `mov.w r3, #0x3c0 ; str r3, [r4, #0x48] ; b.w #0x580c6` | Every chip that reaches this point gets the Adreno 680 feature block, largest tile width 960 (D021) |
+| F018 | `0x574c6` | `0x580c6` | `0422` | `0322` | `movs r2, #4` | `movs r2, #3` | 3 render units (D021) |
+| F019 | `0x57b72` | `0x58772` | `43f00053` | `43f06043` | `orr r3, r3, #0x20000000` | `orr r3, r3, #0xe0000000` | Workaround flags 29, 30, 31 in one step (D024) |
+| F020 | `0x57b7c` | `0x5877c` | `43f08043` | `43f48003` | `orr r3, r3, #0x40000000` | `orr r3, r3, #0x400000` | Workaround flag 22: RB_DBG_ECO_CNTL = 0x04100000 (D025) |
+| F021 | `0x57d1c` | `0x5891c` | `0a00b202` | `14008a02` | `movs r2, r1 ; lsls r2, r6, #0xa` | `movs r4, r2 ; lsls r2, r1, #0xa` | The unused 690 entry of the workaround list becomes the 650 entry: revision (D023) |
+| F022 | `0x57d20` | `0x58920` | `b2025000` | `8a025000` | `lsls r2, r6, #0xa ; lsls r0, r2, #1` | `lsls r2, r1, #0xa ; lsls r0, r2, #1` | The unused 690 entry of the workaround list becomes the 650 entry: chip (D022) |
+| F023 | `0x59d98` | `0x5a998` | `13f0200f 09d1` | `00f031b8 00bf` | `tst.w r3, #0x20 ; bne #0x5a9b2` | `b.w #0x5a9fe ; nop` | Cache size choice: always use the check that includes the depth cache (D027, D028) |
+| F024 | `0x5e4fe` | `0x5f0fe` | `4ff0020e 40f803e0` | `0324c450 4ff0020e` | `mov.w lr, #2 ; str.w lr, [r0, r3]` | `movs r4, #3 ; str r4, [r0, r3] ; mov.w lr, #2` | Default render-unit count 2 -> 3 (D029-D032) |
+| F025 | `0x685be` | `0x691be` | `13d1` | `00bf` | `bne #0x691e8` | `nop` | Compile shaders for GPU 0x6050000 (650). It was left unset, so draws had no shader (D033) |
+| F026 | `0x686a4` | `0x692a4` | `00000906` | `00000506` | `movs r0, r0 ; lsls r1, r1, #0x18` | `movs r0, r0 ; lsls r5, r0, #0x18` | Compile shaders for GPU 0x6050000 (650), value (D033) |
+| F027 | `0x8a3fe` | `0x8affe` | `9120` | `3020` | `movs r0, #0x91` | `movs r0, #0x30` | Fill and copy D24S8 as ordinary RGBA8 (0x30) instead of the special format 0x91 (D011, D012, D036-D039) |
+| F028 | `0x99b84` | `0x9a784` | `9121` | `3021` | `movs r1, #0x91` | `movs r1, #0x30` | Fill and copy D24S8 as ordinary RGBA8 (0x30) instead of the special format 0x91 (D011, D012, D036-D039) |
+| F029 | `0xa87a6` | `0xa93a6` | `9120` | `3020` | `movs r0, #0x91` | `movs r0, #0x30` | Fill and copy D24S8 as ordinary RGBA8 (0x30) instead of the special format 0x91 (D011, D012, D036-D039) |
+| F030 | `0xabdaa` | `0xac9aa` | `9120` | `3020` | `movs r0, #0x91` | `movs r0, #0x30` | Fill and copy D24S8 as ordinary RGBA8 (0x30) instead of the special format 0x91 (D011, D012, D036-D039) |
+| F031 | `0xac648` | `0xad248` | `9124` | `3024` | `movs r4, #0x91` | `movs r4, #0x30` | Fill and copy D24S8 as ordinary RGBA8 (0x30) instead of the special format 0x91 (D011, D012, D036-D039) |
+| F033 | `0xe95ac` | `0xea1ac` | `00000000 00000000 00000000 00000000` | `3344013b b3fbf6f8 08fb06f8 2ff75ebb` | `movs r0, r0 ; movs r0, r0 ; movs r0, r0 ; movs r0, r0 ; movs r0, r0 ; movs r0, r0 ; movs r0, r0 ; movs r0, r0` | `add r3, r6 ; subs r3, #1 ; udiv r8, r3, r6 ; mul r8, r8, r6 ; b.w #0x19878` | First tile width tried: window width rounded up to a multiple of the step by division (the original mask only works for powers of two) (D002-D006) |
+| F034 | `0xe95bc` | `0xea1bc` | `00000000 00000000 00000000 00000000` | `0344013b b3fbf0f7 07fb00f7 2ff78fbc` | `movs r0, r0 ; movs r0, r0 ; movs r0, r0 ; movs r0, r0 ; movs r0, r0 ; movs r0, r0 ; movs r0, r0 ; movs r0, r0` | `add r3, r0 ; subs r3, #1 ; udiv r7, r3, r0 ; mul r7, r7, r0 ; b.w #0x19aea` | First tile width tried: window width rounded up to a multiple of the step by division (the original mask only works for powers of two) (D007-D010) |
+
+**F002** at file offset `0x18a2c`, RVA `0x1962c`: Buffers in tile memory start at multiples of 0x3000 (3 render units), by division; the mask only works for powers of two and tiled drawing hung the GPU (helper written as a loop over the 10 buffers, as in the 64-bit driver)
+
+```
+old 0e46b4688046ddf83090ddf82ca00a9d00201f469646b4b1d8f89c440023c9f80030e46a0a9ba468a56c346804fb02f404fb07f404fb03f404fb0a535a1e6b42
+new 0a9c02fb03f202fb04f20b9c02fb04f20c9f00200a2542f6ff7643f200088b6843b138600c6804fb02f43444b4fbf8f404fb08001c310437013df0d1bde8f88f
+
+ldr r4, [sp, #0x28]
+mul r2, r2, r3
+mul r2, r2, r4
+ldr r4, [sp, #0x2c]
+mul r2, r2, r4
+ldr r7, [sp, #0x30]
+movs r0, #0
+movs r5, #0xa
+movw r6, #0x2fff
+movw r8, #0x3000
+ldr r3, [r1, #8]
+cbz r3, #0x19660
+str r0, [r7]
+ldr r4, [r1]
+mul r4, r4, r2
+add r4, r6
+udiv r4, r4, r8
+mla r0, r4, r8, r0
+adds r1, #0x1c
+adds r7, #4
+subs r5, #1
+bne #0x1964a
+pop.w {r3, r4, r5, r6, r7, r8, sb, sl, fp, pc}
+```
+
+**F010** at file offset `0x449c4`, RVA `0x455c4`: Tile width in steps of 96 pixels (3 render units x 32) instead of 32 (D015)
+
+```
+old 02e03b6cc4f85431d4f85431202b38bf2023c4f85c31
+new 00bfd4f8543103eb4303c4f85431c4f85c3100bf00bf
+
+nop
+ldr.w r3, [r4, #0x154]
+add.w r3, r3, r3, lsl #1
+str.w r3, [r4, #0x154]
+str.w r3, [r4, #0x15c]
+nop
+nop
+```
+
+**F032** at file offset `0xb5266`, RVA `0xb5e66`: Decoder list: leave out profile 10 (VP8), the video firmware of this phone cannot decode it (D040)
+
+```
+old d7f83833112b09d207eb8303c3f83c83d7f838335b1cc7f8383310e0
+new b8f10a0f1bd0d7f8383307eb830ecef83c830133c7f8383300f011b8
+
+cmp.w r8, #0xa
+beq #0xb5ea4
+ldr.w r3, [r7, #0x338]
+add.w lr, r7, r3, lsl #2
+str.w r8, [lr, #0x33c]
+adds r3, #1
+str.w r3, [r7, #0x338]
+b.w #0xb5ea4
+```
+
+## qcdxarm32compiler8280.dll
+
+### 32-bit programs (the D and P numbers name the same change in the 64-bit files)
+
+| ID | File offset | RVA | Old hex | New hex | Old code | New code | What it does |
+|---|---|---|---|---|---|---|---|
+| G001 | `0x5c631c` | `0x5c6f1c` | `002b40f0 b980` | `00bf00f0 b9b8` | `cmp r3, #0 ; bne.w #0x5c7094` | `nop ; b.w #0x5c7094` | Shader compiler: read the values of a structured/raw buffer one by one (the 650 returns only the first value of a joined read) (P001) |
+
+## qcdx11chpeum8280.dll
+
+### 32-bit programs (the D and P numbers name the same change in the 64-bit files)
+
+| ID | File offset | RVA | Old hex | New hex | Old code | New code | What it does |
+|---|---|---|---|---|---|---|---|
+| H002 | `0x2bf50` | `0x2c950` | `ea030f4b` | `0b1b40b9` | `neg w10, w15` | `ldr w11, [x24, #0x18]` | First tile width tried: window width rounded up to a multiple of the step by division (the original mask only works for powers of two) (D002) |
+| H003 | `0x2bf60` | `0x2c960` | `081b40b9` | `6b010f0b` | `ldr w8, [x24, #0x18]` | `add w11, w11, w15` | First tile width tried: window width rounded up to a multiple of the step by division (the original mask only works for powers of two) (D003) |
+| H004 | `0x2bf70` | `0x2c970` | `09010f0b` | `6b050051` | `add w9, w8, w15` | `sub w11, w11, #1` | First tile width tried: window width rounded up to a multiple of the step by division (the original mask only works for powers of two) (D004) |
+| H005 | `0x2bf78` | `0x2c978` | `2b050051` | `6e09cf1a` | `sub w11, w9, #1` | `udiv w14, w11, w15` | First tile width tried: window width rounded up to a multiple of the step by division (the original mask only works for powers of two) (D005) |
+| H006 | `0x2bf80` | `0x2c980` | `6e010a0a` | `ce7d0f1b` | `and w14, w11, w10` | `mul w14, w14, w15` | First tile width tried: window width rounded up to a multiple of the step by division (the original mask only works for powers of two) (D006) |
+| H007 | `0x2c204` | `0x2cc04` | `ea03164b` | `0b1b40b9` | `neg w10, w22` | `ldr w11, [x24, #0x18]` | First tile width tried: window width rounded up to a multiple of the step by division (the original mask only works for powers of two) (D007) |
+| H008 | `0x2c214` | `0x2cc14` | `081b40b9` | `6b01160b` | `ldr w8, [x24, #0x18]` | `add w11, w11, w22` | First tile width tried: window width rounded up to a multiple of the step by division (the original mask only works for powers of two) (D008) |
+| H009 | `0x2c220` | `0x2cc20` | `0901160b` | `6b050051` | `add w9, w8, w22` | `sub w11, w11, #1` | First tile width tried: window width rounded up to a multiple of the step by division (the original mask only works for powers of two) (D009) |
+| H010 | `0x2c228` | `0x2cc28` | `2b050051 6c010a0a` | `6c09d61a 8c7d161b` | `sub w11, w9, #1 ; and w12, w11, w10` | `udiv w12, w11, w22 ; mul w12, w12, w22` | First tile width tried: window width rounded up to a multiple of the step by division (the original mask only works for powers of two) (D010) |
+| H011 | `0x5be3c` | `0x5c83c` | `2a128052` | `0a068052` | `mov w10, #0x91` | `mov w10, #0x30` | Fill and copy D24S8 as ordinary RGBA8 (0x30) instead of the special format 0x91 (D011, D012, D036-D039) |
+| H012 | `0x641a4` | `0x64ba4` | `2c128052` | `0c068052` | `mov w12, #0x91` | `mov w12, #0x30` | Fill and copy D24S8 as ordinary RGBA8 (0x30) instead of the special format 0x91 (D011, D012, D036-D039) |
+| H013 | `0x75400` | `0x75e00` | `e9031f2a` | `0940a052` | `mov w9, wzr` | `mov w9, #0x2000000` | VPC_DBG_ECO_CNTL = 0x02000000 (D013) |
+| H014 | `0x75640` | `0x76040` | `480140b9 09010632` | `09009052 0920a072` | `ldr w8, [x10] ; orr w9, w8, #0x4000000` | `mov w9, #0x8000 ; movk w9, #0x100, lsl #16` | TPL1_DBG_ECO_CNTL = 0x01008000 (D014) |
+| H015 | `0x79994` | `0x7a394` | `1f810071 09048052 2831881a` | `0805080b e85501b9 1f2003d5` | `cmp w8, #0x20 ; mov w9, #0x20 ; csel w8, w9, w8, lo` | `add w8, w8, w8, lsl #1 ; str w8, [x15, #0x154] ; nop` | Tile width in steps of 96 pixels (3 render units x 32) instead of 32 (D015) |
+| H016 | `0x7be14` | `0x7c814` | `c1000054` | `61000054` | `b.ne #0x7c82c` | `b.ne #0x7c820` | Same size in the RB_CCU_CNTL value (D016) |
+| H017 | `0x7be20` | `0x7c820` | `8800a052` | `6800a052` | `mov w8, #0x40000` | `mov w8, #0x30000` | Same size in the RB_CCU_CNTL value (D017) |
+| H018 | `0x8d4a8` | `0x8dea8` | `29010035 0d010034` | `1f2003d5 1f2003d5` | `cbnz w9, #0x8decc ; cbz w13, #0x8decc` | `nop ; nop` | Never compress 24-bit depth (D018) |
+| H019 | `0x9b978` | `0x9c378` | `41030054` | `21020054` | `b.ne #0x9c3e0` | `b.ne #0x9c3bc` | Take 3 x 64 KB of tile memory for the colour/depth cache (D019) |
+| H020 | `0x9b9bc` | `0x9c3bc` | `8c00a052` | `6c00a052` | `mov w12, #0x40000` | `mov w12, #0x30000` | Take 3 x 64 KB of tile memory for the colour/depth cache (D020) |
+| H021 | `0x9c1fc` | `0x9cbfc` | `df01036b e0090054 df01056b 010e0054` | `64008052 08788052 a84900b9 4d000014` | `cmp w14, w3 ; b.eq #0x9cd3c ; cmp w14, w5 ; b.ne #0x9cdc8` | `mov w4, #3 ; mov w8, #0x3c0 ; str w8, [x13, #0x48] ; b #0x9cd3c` | Every chip that reaches this point gets the Adreno 680 feature block, largest tile width 960, 3 render units (D021) |
+| H022 | `0x9ce30` | `0x9d830` | `49568052` | `49518052` | `mov w9, #0x2b2` | `mov w9, #0x28a` | The unused 690 entry of the workaround list becomes the 650 entry: chip (D022) |
+| H023 | `0x9ce40` | `0x9d840` | `49018052 4956a072` | `89028052 4951a072` | `mov w9, #0xa ; movk w9, #0x2b2, lsl #16` | `mov w9, #0x14 ; movk w9, #0x28a, lsl #16` | The unused 690 entry of the workaround list becomes the 650 entry: revision (D023) |
+| H024 | `0x9ce88` | `0x9d888` | `09010332` | `09090332` | `orr w9, w8, #0x20000000` | `orr w9, w8, #0xe0000000` | Workaround flags 29, 30, 31 in one step (D024) |
+| H025 | `0x9ce98` | `0x9d898` | `09010232` | `09010a32` | `orr w9, w8, #0x40000000` | `orr w9, w8, #0x400000` | Workaround flag 22: RB_DBG_ECO_CNTL = 0x04100000 (D025) |
+| H026 | `0xa1230` | `0xa1c30` | `4a022837` | `12000014` | `tbnz w10, #5, #0xa1c78` | `b #0xa1c78` | Cache size choice: always use the check that includes the depth cache (D027) |
+| H027 | `0xa1288` | `0xa1c88` | `81020054` | `14000014` | `b.ne #0xa1cd8` | `b #0xa1cd8` | Cache size choice: always use the check that includes the depth cache (D028) |
+| H028 | `0xa7f50` | `0xa8950` | `89238252 0900090b 47008052 270100b9` | `69008052 091c11b9 47008052 1f2003d5` | `mov w9, #0x111c ; add w9, w0, w9 ; mov w7, #2 ; str w7, [x9]` | `mov w9, #3 ; str w9, [x0, #0x111c] ; mov w7, #2 ; nop` | Default render-unit count 2 -> 3 (D029-D032) |
+| H029 | `0xbb504` | `0xbbf04` | `c1020054 28c1a052` | `1f2003d5 a8c0a052` | `b.ne #0xbbf5c ; mov w8, #0x6090000` | `nop ; mov w8, #0x6050000` | Compile shaders for GPU 0x6050000 (650). It was left unset, so draws had no shader (D033) |
+| H030 | `0xf8a58` | `0xf9458` | `20128052` | `00068052` | `mov w0, #0x91` | `mov w0, #0x30` | Fill and copy D24S8 as ordinary RGBA8 (0x30) instead of the special format 0x91 (D011, D012, D036-D039) |
+| H031 | `0x127b50` | `0x128550` | `20128052` | `00068052` | `mov w0, #0x91` | `mov w0, #0x30` | Fill and copy D24S8 as ordinary RGBA8 (0x30) instead of the special format 0x91 (D011, D012, D036-D039) |
+| H032 | `0x12f6b8` | `0x1300b8` | `20128052` | `00068052` | `mov w0, #0x91` | `mov w0, #0x30` | Fill and copy D24S8 as ordinary RGBA8 (0x30) instead of the special format 0x91 (D011, D012, D036-D039) |
+| H033 | `0x13023c` | `0x130c3c` | `2a128052` | `0a068052` | `mov w10, #0x91` | `mov w10, #0x30` | Fill and copy D24S8 as ordinary RGBA8 (0x30) instead of the special format 0x91 (D011, D012, D036-D039) |
+
+**H001** at file offset `0x2bc70`, RVA `0x2c670`: Buffers in tile memory start at multiples of 0x3000 (3 render units), by division; the mask only works for powers of two and tiled drawing hung the GPU (helper written as a loop over the 10 buffers, as in the 64-bit driver). Only registers that the original changes too: the caller relies on the others
+
+```
+RVA       old       new       new code
+0x02c670  ee03002a  487c031b  mul w8, w2, w3
+0x02c674  280840b9  087d041b  mul w8, w8, w4
+0x02c678  00008052  087d051b  mul w8, w8, w5
+0x02c67c  c8010034  e903012a  mov w9, w1
+0x02c680  c89d44b9  ea03062a  mov w10, w6
+0x02c684  df0000b9  4b018052  mov w11, #0xa
+0x02c688  092d40b9  00008052  mov w0, #0
+0x02c68c  280040b9  0d008652  mov w13, #0x3000
+0x02c690  2a0940b9  2c0940b9  ldr w12, [x9, #8]
+0x02c694  097d021b  ec000034  cbz w12, #0x2c6b0
+0x02c698  4d4940b9  400100b9  str w0, [x10]
+0x02c69c  2a7d031b  2c0140b9  ldr w12, [x9]
+0x02c6a0  4b7d041b  8c35081b  madd w12, w12, w8, w13
+0x02c6a4  e9030d4b  8c050051  sub w12, w12, #1
+0x02c6a8  6835051b  8c09cd1a  udiv w12, w12, w13
+0x02c6ac  0c050051  80010d1b  madd w0, w12, w13, w0
+0x02c6b0  8001090a  29710011  add w9, w9, #0x1c
+0x02c6b4  282440b9  4a110011  add w10, w10, #4
+0x02c6b8  e8010034  6b050071  subs w11, w11, #1
+0x02c6bc  c89d44b9  a1feff54  b.ne #0x2c690
+0x02c6c0  c00400b9  c0035fd6  ret
+```
+
+**H034** at file offset `0x1479a0`, RVA `0x1483a0`: Decoder list: leave out profile 10 (VP8), the video firmware of this phone cannot decode it (D040)
+
+```
+RVA       old       new       new code
+0x1483a0  683a43b9  9f2a0071  cmp w20, #0xa
+0x1483a4  1f450071  a0020054  b.eq #0x1483f8
+0x1483a8  02010054  683a43b9  ldr w8, [x19, #0x338]
+0x1483ac  083d0311  093d0311  add w9, w8, #0xcf
+0x1483b0  690a080b  690a090b  add w9, w19, w9, lsl #2
+0x1483b4  340100b9  340100b9  str w20, [x9]
+0x1483b8  6a3a43b9  08050011  add w8, w8, #1
+0x1483bc  48050011  683a03b9  str w8, [x19, #0x338]
+0x1483c0  683a03b9  0e000014  b #0x1483f8
+0x1483c4  0d000014  1f2003d5  nop
+```
+
+## qcdxchpecompiler8280.dll
+
+### 32-bit programs (the D and P numbers name the same change in the 64-bit files)
+
+| ID | File offset | RVA | Old hex | New hex | Old code | New code | What it does |
+|---|---|---|---|---|---|---|---|
+| J001 | `0x8aade4` | `0x8ab7e4` | `c8010035` | `0e000014` | `cbnz w8, #0x8ab81c` | `b #0x8ab81c` | Shader compiler: read the values of a structured/raw buffer one by one (the 650 returns only the first value of a joined read) (P001) |
+
 ## qcdxkmbase8280.bin
 
 ### SMMU
@@ -1120,20 +1321,21 @@ RVA       old       new       new code
 | A012 | `0x176dc` | `00a0252600000000` | `f0e0fc2200000000` | Step 2 speed: 640 -> 586.998 MHz |
 | A013 | `0x17710` | `4001000000000000` | `0001000000000000` | Step 2 voltage level: 320 -> 256 |
 | A014 | `0x1771c` | `fd5f2c8800000000` | `fd5f2b8000000000` | Step 2 ACD (voltage droop) setting: 0x882c5ffd -> 0x802b5ffd |
-| A015 | `0x1778b` | `80d31e2400000000` | `08ddfc2200000000` | Step 3 speed: 606 -> 586.997 MHz |
-| A016 | `0x177cb` | `fd5f2e8800000000` | `fd5f2b8000000000` | Step 3 ACD (voltage droop) setting: 0x882e5ffd -> 0x802b5ffd |
-| A017 | `0x1783a` | `c08e9a2000000000` | `20d9fc2200000000` | Step 4 speed: 547 -> 586.996 MHz |
-| A018 | `0x1786e` | `e000000000000000` | `0001000000000000` | Step 4 voltage level: 224 -> 256 |
-| A019 | `0x1787a` | `fd5f2e8800000000` | `fd5f2b8000000000` | Step 4 ACD (voltage droop) setting: 0x882e5ffd -> 0x802b5ffd |
-| A020 | `0x178e9` | `0065cd1d00000000` | `38d5fc2200000000` | Step 5 speed: 500 -> 586.995 MHz |
-| A021 | `0x1791d` | `c000000000000000` | `0001000000000000` | Step 5 voltage level: 192 -> 256 |
-| A022 | `0x17929` | `fd5f2e8800000000` | `fd5f2b8000000000` | Step 5 ACD (voltage droop) setting: 0x882e5ffd -> 0x802b5ffd |
-| A023 | `0x17998` | `801a701800000000` | `0084d71700000000` | Step 6 speed: 410 -> 400 MHz |
-| A024 | `0x179d8` | `fd5f2f8800000000` | `fd5f2ba000000000` | Step 6 ACD (voltage droop) setting: 0x882f5ffd -> 0xa02b5ffd |
-| A025 | `0x17a47` | `80df171000000000` | `40ee2d1200000000` | Step 7 speed: 270 -> 305 MHz |
-| A026 | `0x17a87` | `fd5f2f8800000000` | `fd5f2ba000000000` | Step 7 ACD (voltage droop) setting: 0x882f5ffd -> 0xa02b5ffd |
-| A027 | `0x17bf7` | `0700000000000000` | `0300000000000000` | Default memory bandwidth step: 7 -> 3 |
-| A028 | `0x17c03` | `0700000000000000` | `0300000000000000` | Default memory bandwidth step: 7 -> 3 |
+| A015 | `0x1778b` | `80d31e2400000000` | `40dd4a1f00000000` | Step 3 speed: 606 -> 525 MHz |
+| A016 | `0x177bf` | `0001000000000000` | `e000000000000000` | Step 3 voltage level: 256 -> 224 |
+| A017 | `0x177cb` | `fd5f2e8800000000` | `fd5f2b8000000000` | Step 3 ACD (voltage droop) setting: 0x882e5ffd -> 0x802b5ffd |
+| A018 | `0x1783a` | `c08e9a2000000000` | `80ce341d00000000` | Step 4 speed: 547 -> 490 MHz |
+| A019 | `0x1786e` | `e000000000000000` | `c000000000000000` | Step 4 voltage level: 224 -> 192 |
+| A020 | `0x1787a` | `fd5f2e8800000000` | `fd5f2ba000000000` | Step 4 ACD (voltage droop) setting: 0x882e5ffd -> 0xa02b5ffd |
+| A021 | `0x178e9` | `0065cd1d00000000` | `0048521a00000000` | Step 5 speed: 500 -> 441.6 MHz |
+| A022 | `0x1791d` | `c000000000000000` | `9000000000000000` | Step 5 voltage level: 192 -> 144 |
+| A023 | `0x17929` | `fd5f2e8800000000` | `fd5f2ba000000000` | Step 5 ACD (voltage droop) setting: 0x882e5ffd -> 0xa02b5ffd |
+| A024 | `0x17998` | `801a701800000000` | `0084d71700000000` | Step 6 speed: 410 -> 400 MHz |
+| A025 | `0x179d8` | `fd5f2f8800000000` | `fd5f2ba000000000` | Step 6 ACD (voltage droop) setting: 0x882f5ffd -> 0xa02b5ffd |
+| A026 | `0x17a47` | `80df171000000000` | `40ee2d1200000000` | Step 7 speed: 270 -> 305 MHz |
+| A027 | `0x17a87` | `fd5f2f8800000000` | `fd5f2ba000000000` | Step 7 ACD (voltage droop) setting: 0x882f5ffd -> 0xa02b5ffd |
+| A028 | `0x17bf7` | `0700000000000000` | `0300000000000000` | Default memory bandwidth step: 7 -> 3 |
+| A029 | `0x17c03` | `0700000000000000` | `0300000000000000` | Default memory bandwidth step: 7 -> 3 |
 
 ## qcdxkmbase8280_54.bin
 
@@ -1154,15 +1356,14 @@ RVA       old       new       new code
 | B006 | `0x1757e` | `c08e9a2000000000` | `c0e8fc2200000000` | Step 0 speed: 547 -> 587 MHz |
 | B007 | `0x175b2` | `e000000000000000` | `0001000000000000` | Step 0 voltage level: 224 -> 256 |
 | B008 | `0x175be` | `fd5f2e8800000000` | `fd5f2b8000000000` | Step 0 ACD (voltage droop) setting: 0x882e5ffd -> 0x802b5ffd |
-| B009 | `0x1762d` | `0065cd1d00000000` | `d8e4fc2200000000` | Step 1 speed: 500 -> 586.999 MHz |
-| B010 | `0x17661` | `c000000000000000` | `0001000000000000` | Step 1 voltage level: 192 -> 256 |
-| B011 | `0x1766d` | `fd5f2e8800000000` | `fd5f2b8000000000` | Step 1 ACD (voltage droop) setting: 0x882e5ffd -> 0x802b5ffd |
-| B012 | `0x176dc` | `801a701800000000` | `0084d71700000000` | Step 2 speed: 410 -> 400 MHz |
-| B013 | `0x1771c` | `fd5f2f8800000000` | `fd5f2ba000000000` | Step 2 ACD (voltage droop) setting: 0x882f5ffd -> 0xa02b5ffd |
-| B014 | `0x1778b` | `80df171000000000` | `40ee2d1200000000` | Step 3 speed: 270 -> 305 MHz |
-| B015 | `0x177cb` | `fd5f2f8800000000` | `fd5f2ba000000000` | Step 3 ACD (voltage droop) setting: 0x882f5ffd -> 0xa02b5ffd |
-| B016 | `0x1793b` | `0700000000000000` | `0300000000000000` | Default memory bandwidth step: 7 -> 3 |
-| B017 | `0x17947` | `0700000000000000` | `0300000000000000` | Default memory bandwidth step: 7 -> 3 |
+| B009 | `0x1762d` | `0065cd1d00000000` | `80ce341d00000000` | Step 1 speed: 500 -> 490 MHz |
+| B010 | `0x1766d` | `fd5f2e8800000000` | `fd5f2ba000000000` | Step 1 ACD (voltage droop) setting: 0x882e5ffd -> 0xa02b5ffd |
+| B011 | `0x176dc` | `801a701800000000` | `0084d71700000000` | Step 2 speed: 410 -> 400 MHz |
+| B012 | `0x1771c` | `fd5f2f8800000000` | `fd5f2ba000000000` | Step 2 ACD (voltage droop) setting: 0x882f5ffd -> 0xa02b5ffd |
+| B013 | `0x1778b` | `80df171000000000` | `40ee2d1200000000` | Step 3 speed: 270 -> 305 MHz |
+| B014 | `0x177cb` | `fd5f2f8800000000` | `fd5f2ba000000000` | Step 3 ACD (voltage droop) setting: 0x882f5ffd -> 0xa02b5ffd |
+| B015 | `0x1793b` | `0700000000000000` | `0300000000000000` | Default memory bandwidth step: 7 -> 3 |
+| B016 | `0x17947` | `0700000000000000` | `0300000000000000` | Default memory bandwidth step: 7 -> 3 |
 
 ## qcdxkmbase8280_75.bin
 
@@ -1192,20 +1393,21 @@ RVA       old       new       new code
 | C015 | `0x1778b` | `00a0252600000000` | `08ddfc2200000000` | Step 3 speed: 640 -> 586.997 MHz |
 | C016 | `0x177bf` | `4001000000000000` | `0001000000000000` | Step 3 voltage level: 320 -> 256 |
 | C017 | `0x177cb` | `fd5f2c8800000000` | `fd5f2b8000000000` | Step 3 ACD (voltage droop) setting: 0x882c5ffd -> 0x802b5ffd |
-| C018 | `0x1783a` | `80d31e2400000000` | `20d9fc2200000000` | Step 4 speed: 606 -> 586.996 MHz |
-| C019 | `0x1787a` | `fd5f2e8800000000` | `fd5f2b8000000000` | Step 4 ACD (voltage droop) setting: 0x882e5ffd -> 0x802b5ffd |
-| C020 | `0x178e9` | `c08e9a2000000000` | `38d5fc2200000000` | Step 5 speed: 547 -> 586.995 MHz |
-| C021 | `0x1791d` | `e000000000000000` | `0001000000000000` | Step 5 voltage level: 224 -> 256 |
-| C022 | `0x17929` | `fd5f2e8800000000` | `fd5f2b8000000000` | Step 5 ACD (voltage droop) setting: 0x882e5ffd -> 0x802b5ffd |
-| C023 | `0x17998` | `0065cd1d00000000` | `50d1fc2200000000` | Step 6 speed: 500 -> 586.994 MHz |
-| C024 | `0x179cc` | `c000000000000000` | `0001000000000000` | Step 6 voltage level: 192 -> 256 |
-| C025 | `0x179d8` | `fd5f2e8800000000` | `fd5f2b8000000000` | Step 6 ACD (voltage droop) setting: 0x882e5ffd -> 0x802b5ffd |
-| C026 | `0x17a47` | `801a701800000000` | `0084d71700000000` | Step 7 speed: 410 -> 400 MHz |
-| C027 | `0x17a87` | `fd5f2f8800000000` | `fd5f2ba000000000` | Step 7 ACD (voltage droop) setting: 0x882f5ffd -> 0xa02b5ffd |
-| C028 | `0x17af6` | `80df171000000000` | `40ee2d1200000000` | Step 8 speed: 270 -> 305 MHz |
-| C029 | `0x17b36` | `fd5f2f8800000000` | `fd5f2ba000000000` | Step 8 ACD (voltage droop) setting: 0x882f5ffd -> 0xa02b5ffd |
-| C030 | `0x17ca6` | `0700000000000000` | `0300000000000000` | Default memory bandwidth step: 7 -> 3 |
-| C031 | `0x17cb2` | `0700000000000000` | `0300000000000000` | Default memory bandwidth step: 7 -> 3 |
+| C018 | `0x1783a` | `80d31e2400000000` | `40dd4a1f00000000` | Step 4 speed: 606 -> 525 MHz |
+| C019 | `0x1786e` | `0001000000000000` | `e000000000000000` | Step 4 voltage level: 256 -> 224 |
+| C020 | `0x1787a` | `fd5f2e8800000000` | `fd5f2b8000000000` | Step 4 ACD (voltage droop) setting: 0x882e5ffd -> 0x802b5ffd |
+| C021 | `0x178e9` | `c08e9a2000000000` | `80ce341d00000000` | Step 5 speed: 547 -> 490 MHz |
+| C022 | `0x1791d` | `e000000000000000` | `c000000000000000` | Step 5 voltage level: 224 -> 192 |
+| C023 | `0x17929` | `fd5f2e8800000000` | `fd5f2ba000000000` | Step 5 ACD (voltage droop) setting: 0x882e5ffd -> 0xa02b5ffd |
+| C024 | `0x17998` | `0065cd1d00000000` | `0048521a00000000` | Step 6 speed: 500 -> 441.6 MHz |
+| C025 | `0x179cc` | `c000000000000000` | `9000000000000000` | Step 6 voltage level: 192 -> 144 |
+| C026 | `0x179d8` | `fd5f2e8800000000` | `fd5f2ba000000000` | Step 6 ACD (voltage droop) setting: 0x882e5ffd -> 0xa02b5ffd |
+| C027 | `0x17a47` | `801a701800000000` | `0084d71700000000` | Step 7 speed: 410 -> 400 MHz |
+| C028 | `0x17a87` | `fd5f2f8800000000` | `fd5f2ba000000000` | Step 7 ACD (voltage droop) setting: 0x882f5ffd -> 0xa02b5ffd |
+| C029 | `0x17af6` | `80df171000000000` | `40ee2d1200000000` | Step 8 speed: 270 -> 305 MHz |
+| C030 | `0x17b36` | `fd5f2f8800000000` | `fd5f2ba000000000` | Step 8 ACD (voltage droop) setting: 0x882f5ffd -> 0xa02b5ffd |
+| C031 | `0x17ca6` | `0700000000000000` | `0300000000000000` | Default memory bandwidth step: 7 -> 3 |
+| C032 | `0x17cb2` | `0700000000000000` | `0300000000000000` | Default memory bandwidth step: 7 -> 3 |
 
 ## qcdxkmext8280_QRD.bin
 
@@ -1249,7 +1451,7 @@ RVA       old       new       new code
 
 ```diff
 - DriverVer = 07/16/2025,30.0.4375.5500
-+ DriverVer = 12/25/2026,30.0.4375.5614
++ DriverVer = 12/25/2026,30.0.4375.5624
 
 + QCDX.Files.Zap = 12
 
@@ -1331,6 +1533,11 @@ RVA       old       new       new code
 
 + AddReg        = QCDX_UmiService
 
+- HKR,, UserModeDriverNameWow,       %REG_MULTI_SZ%, <>,                      qcdx11x86um8280.dll,         qcdx11x86um8280.dll,         qcdx12x86um8280.dll
+- HKR,, UserModeDriverNameWow2,      %REG_MULTI_SZ%, <>,                      %13%\qcdx11arm32um8280.dll,  %13%\qcdx11arm32um8280.dll,  %13%\qcdx12arm32um8280.dll
++ HKR,, UserModeDriverNameWow, %REG_MULTI_SZ%, <>, %13%\qcdx11chpeum8280.dll, %13%\qcdx11chpeum8280.dll, <>
++ HKR,, UserModeDriverNameWow2, %REG_MULTI_SZ%, <>, %13%\qcdx11arm32um8280.dll, %13%\qcdx11arm32um8280.dll, <>
+
 + qcdxkmext8280_QRD.bin
 
 + QC_Device_Umi = "Qualcomm(R) Adreno(TM) 650 Mobile GPU"
@@ -1350,7 +1557,7 @@ RVA       old       new       new code
 + HKR,, DisableGmuACD,            %REG_DWORD%, 1
 + HKR,, UBWCEnable,               %REG_DWORD%, 0
 + [QCDX_UmiService]
-+ HKR,, UmiAutoStart, %REG_DWORD%, 1
++ HKR,, UmiFailedStarts, %REG_DWORD%, 0
 + [QCDX.Files.Zap]
 + a650_zap.mdt
 + a650_zap.b00
@@ -1360,14 +1567,14 @@ RVA       old       new       new code
 
 Meaning of the new settings: use the extension file, memory layout for this phone's RAM, 1152 KB tile memory, no tiled desktop surface, no ACD, no compressed surfaces. The two hardware lines make Windows match this driver to the GPU that our UEFI describes.
 
-## Known limits of revision 5614
+## Known limits of revision 5624
 
-- The D3D11 driver is patched for ARM64 and x64 programs. The files for 32-bit programs are still the Adreno 690 versions.
+- Direct3D 11 is patched for ARM64, x64, 32-bit ARM and x86 programs (32-bit since revision 5621). Tested: 27 drawing features per type and an Aquarium-like scene, pictures identical to the ARM64 driver. 32-bit programs have no Direct3D 12: those files are still the Adreno 690 versions and are not offered to Windows.
 - Direct3D 12 is on again since revision 5588 (ARM64 and x64 programs, feature level 12_1). Tested: own test programs in all drawing modes Minecraft Bedrock (menu 90 fps on 5614; a world with Vibrant Visuals was last tested on an older revision) and Minecraft Java 26.4.1 through Mesa Dozen (Vulkan). Not tested: other games, tiled resources.
 - New in 5614 (Direct3D 12 only): passes with few or small draws are drawn directly even if they blend, and depth buffers created as R32_FLOAT are compressed. Minecraft Java at the same place: 70 -> 78 fps without a limit, GPU load 65-72 % -> 49 % at 60 fps.
 - 24-bit depth buffers (D24S8) are not compressed, which costs some memory bandwidth. Reason: see the D24S8 patches.
 - Hardware video decoding: H.264 is tested from 360p to 4096x2160 through Direct3D 11 (Edge), and 1080p and 4K through Direct3D 12, where all 17 pictures of the test were byte-identical to a software decoder. Not tested: 8K, interlaced video, other programs that decode through Direct3D 12. Edge's own Direct3D 12 decoder is off by default; when forced on, it refused at 1080p and used the CPU. H.265 is not offered: the first picture is right, later ones are partly green. VP9 and VP8 run on the CPU, because the signed video firmware of this phone cannot decode them for Windows. The Adreno 650 has no AV1 decoder.
 - Hardware video encoding: not offered (the INF removes both Qualcomm encoders). The video firmware crashes when an encoder starts, and Windows then stops with blue screen 0x10E. Edge encodes H.264 on the CPU instead (tested).
 - System cache (LLCC): the driver uses slices 11 and 12. `qcsyscache` must switch them on before the GPU starts.
-- The GPU always runs at 587 MHz. Speed changes are turned off, so it uses more power than it should.
-- A GPU hang still ends in a blue screen, because the reset does not work yet.
+- GPU speed (since 5624): our code measures how busy the GPU is and asks Qualcomm's function at 0x358D08 for a step between 305 and 587 MHz. The GPU voltage stays at the level of the top step, so this saves less power than it could.
+- A GPU hang no longer ends in a blue screen (since 5620): the GPU restarts and the desktop stays. Tested with 12 provoked and real hangs, all recovered. The program that caused it loses its picture.

@@ -24,12 +24,16 @@ for %%d in (qcscm qcabd qctree qcspmi qcpmic qcgpio qcpmicgpio qcgpi qci2c-ext q
   echo == SoC\%%d
   pnputil /add-driver "%D%\SoC\%%d\*.inf" /install
 )
-for %%d in (WLAN Bluetooth Touch Haptics Battery Audio Sensors NFC Flash Infrared GPU) do (
+for %%d in (WLAN Bluetooth Touch Haptics Battery Audio Sensors NFC Flash Infrared NPU GPU) do (
   echo == %%d
   pnputil /add-driver "%D%\%%d\*.inf" /install
 )
 echo == Windows settings: auto-rotation, USB device mode
 powercfg /h off
+rem Standby: without this Windows delays driver timers by many seconds, and the power button reacts late.
+powercfg /setacvalueindex SCHEME_CURRENT SUB_IR DEEPSLEEP 0
+powercfg /setdcvalueindex SCHEME_CURRENT SUB_IR DEEPSLEEP 0
+powercfg /setactive SCHEME_CURRENT
 reg add "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\AutoRotation" /v Enable /t REG_DWORD /d 1 /f >nul
 reg add "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\AutoRotation" /v SlateEnable /t REG_DWORD /d 1 /f >nul
 reg add "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\AutoRotation" /v SensorPresent /t REG_DWORD /d 1 /f >nul

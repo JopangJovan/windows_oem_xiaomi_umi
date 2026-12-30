@@ -174,6 +174,7 @@ typedef struct {
     ULONG FsPort;
     BOOLEAN FsOffered, FsMain;
     BOOLEAN PipeUp, Hello, Ready;
+    volatile BOOLEAN Quiet; /* the device is losing its power: nothing may be sent to the modem any more */
     LONGLONG UpTime, LastSrv, LastHello, LastAlive;
     ULONG Alive, Answers, Online;
     UCHAR Mode;
@@ -447,6 +448,8 @@ static NTSTATUS LowWrite(CTX *c, void *buf, ULONG len)
     WDF_REQUEST_SEND_OPTIONS_INIT(&o, 0);
     WDF_REQUEST_SEND_OPTIONS_SET_TIMEOUT(&o, WDF_REL_TIMEOUT_IN_SEC(5));
     PORT p;
+    if (c->Quiet)
+        return STATUS_DEVICE_POWERED_OFF;
     BOOLEAN ok = PortRead(c, &p);
     if (!ok) {
         if (c->Refused++ < 20)
@@ -1915,6 +1918,34 @@ static void IpcStart(WDFDRIVER drv)
     WdfControlFinishInitializing(d);
 }
 
+/* Windows shuts down or restarts (called before any device loses its power): the modem leaves the network and saves its
+ * settings first, as a phone does when it is switched off. */
+static EVT_WDF_DEVICE_SHUTDOWN_NOTIFICATION UsrShutdown;
+
+static void UsrShutdown(WDFDEVICE d)
+{
+    static const UCHAR low[] = {0, 1, 0x81, 0x2E, 0, 4, 0, 1, 1, 0, 1}; /* device service: operating mode 1 = low power */
+    CTX *c = UsrCtx;
+    LARGE_INTEGER t;
+    SRV *v;
+    NTSTATUS s = STATUS_DEVICE_NOT_READY;
+    ULONG k;
+    UNREFERENCED_PARAMETER(d);
+    if (!c || !c->PipeUp || !c->Ready)
+        return;
+    WdfWaitLockAcquire(c->Lock, NULL);
+    c->Online = 3;
+    if ((v = FindSrv(c, 2)) != NULL)
+        s = RouterSend(c, R_DATA, PORT_ALIVE, v->Node, v->Port, low, sizeof low);
+    c->LastAlive = 0; /* ask for the mode at once */
+    KeSetEvent(&c->EvData, IO_NO_INCREMENT, FALSE);
+    WdfWaitLockRelease(c->Lock);
+    t.QuadPart = -50 * 10000LL;
+    for (k = 0; NT_SUCCESS(s) && k < 60 && c->Mode != 1; k++)
+        KeDelayExecutionThread(KernelMode, FALSE, &t);
+    Log(c, "shutdown: radio off sent %08x, mode %u after %u ms", s, c->Mode, k * 50);
+}
+
 static void UsrStart(WDFDRIVER drv, CTX *c)
 {
     DECLARE_CONST_UNICODE_STRING(nm, L"\\Device\\QcIpcMux");
@@ -1933,6 +1964,7 @@ static void UsrStart(WDFDRIVER drv, CTX *c)
     WdfDeviceInitSetCharacteristics(in, FILE_DEVICE_SECURE_OPEN, TRUE);
     WDF_FILEOBJECT_CONFIG_INIT(&f, UsrCreate, NULL, UsrCleanup);
     WdfDeviceInitSetFileObjectConfig(in, &f, WDF_NO_OBJECT_ATTRIBUTES);
+    WdfControlDeviceInitSetShutdownNotification(in, UsrShutdown, WdfDeviceShutdown);
     if (!NT_SUCCESS(WdfDeviceInitAssignName(in, &nm))) {
         WdfDeviceInitFree(in);
         return;
@@ -2029,6 +2061,34 @@ NTSTATUS OnStart(WDFDEVICE d)
     return STATUS_SUCCESS;
 }
 
+/* Power goes down (shutdown, restart): stop talking to the modem before MhiHost switches the link off. Taking the lock waits
+ * for a transfer that is under way. */
+EVT_WDF_DEVICE_SELF_MANAGED_IO_SUSPEND OnSuspend;
+
+NTSTATUS OnSuspend(WDFDEVICE d)
+{
+    CTX *c = GetCtx(d);
+    if (c->WatchThread) { /* it reads the port's registers: without power that stops the whole phone */
+        KeSetEvent(&c->EvWatchStop, IO_NO_INCREMENT, FALSE);
+        KeWaitForSingleObject(c->WatchThread, Executive, KernelMode, FALSE, NULL);
+        ObDereferenceObject(c->WatchThread);
+        c->WatchThread = NULL;
+    }
+    WdfWaitLockAcquire(c->Lock, NULL);
+    c->Quiet = TRUE;
+    WdfWaitLockRelease(c->Lock);
+    Log(c, "quiet");
+    return STATUS_SUCCESS;
+}
+
+EVT_WDF_DEVICE_SELF_MANAGED_IO_RESTART OnRestart;
+
+NTSTATUS OnRestart(WDFDEVICE d)
+{
+    GetCtx(d)->Quiet = FALSE;
+    return STATUS_SUCCESS;
+}
+
 EVT_WDF_DEVICE_SELF_MANAGED_IO_FLUSH OnFlush;
 
 void OnFlush(WDFDEVICE d)
@@ -2068,6 +2128,8 @@ NTSTATUS OnAdd(WDFDRIVER drv, PWDFDEVICE_INIT in)
     WdfFdoInitSetFilter(in);
     WDF_PNPPOWER_EVENT_CALLBACKS_INIT(&p);
     p.EvtDeviceSelfManagedIoInit = OnStart;
+    p.EvtDeviceSelfManagedIoSuspend = OnSuspend;
+    p.EvtDeviceSelfManagedIoRestart = OnRestart;
     p.EvtDeviceSelfManagedIoFlush = OnFlush;
     WdfDeviceInitSetPnpPowerEventCallbacks(in, &p);
     WDF_OBJECT_ATTRIBUTES_INIT_CONTEXT_TYPE(&a, CTX);

@@ -3,6 +3,7 @@
  * SMMU 0x1801 + TLMM WEST MI2S2 + AFE 0x1004 + ADM + ASM + WaveRT Cyclic Buffer Feeder
  */
 #include "umi_hw.h"
+#include "umi_tune.h"
 
 #define TLMM_WEST_PHYS    0x0F100000ULL
 #define TLMM_SIZE         0x00100000u
@@ -439,6 +440,17 @@ static u64 now_us(void)
     return (u64)c.QuadPart * 1000000ull / (u64)f.QuadPart;
 }
 
+/* The first sound after a start (Windows' startup sound) waits here until the amplifiers have their firmware. Windows
+ * does not stop its clock for a stream that is running already: the beginning was lost and the sound began in the middle. */
+void umi_sound_wait_ready(void)
+{
+    if (amp_wait(0))
+        return;
+    u64 from = now_us();
+    BOOLEAN ready = amp_wait(6000);
+    umi_log("sound: first sound waited %u ms for the amplifiers, ready=%u\n", (u32)((now_us() - from) / 1000), ready);
+}
+
 #ifdef UMI_PLAY_DUMP
 static void dump_period(const u8 *src);
 #endif
@@ -458,6 +470,7 @@ static void submit_period(u32 p)
 
 /* Moves one period out of the Windows buffer. The part that was read is cleared: if Windows is ever late, that gives a
  * short gap and not a repeat of old sound. */
+static BOOLEAN g_tune_off; /* set by test builds only */
 static void fill_period_from_cyclic(u32 p, u32 *read_off)
 {
     u8 *dst = g_dma_va + 4096 * p;
@@ -495,6 +508,8 @@ static void fill_period_from_cyclic(u32 p, u32 *read_off)
                 g_stat.empty++;
         }
     }
+    if (!g_tune_off)
+        umi_tune((s16 *)dst, PERIOD_FRAMES);
     submit_period(p);
 }
 
@@ -510,6 +525,7 @@ static void PlaybackThread(PVOID ctx)
 {
     UNREFERENCED_PARAMETER(ctx);
     KeSetPriorityThread(KeGetCurrentThread(), LOW_REALTIME_PRIORITY);
+    umi_tune_reset();
 
     while (!amp_wait(20))
         if (g_play_stop) {
@@ -674,6 +690,14 @@ void umi_sound_stop_playback(void)
     g_cyclic_size = 0;
     KeReleaseMutex(&g_play_lock, FALSE);
 }
+
+#ifdef UMI_ULTRA_TEST
+void umi_sound_tune_off(u32 off)
+{
+    g_tune_off = off != 0;
+    umi_log("sound: tuning %s\n", off ? "off" : "on");
+}
+#endif
 
 void umi_sound_reset_position(void)
 {

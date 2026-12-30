@@ -121,6 +121,7 @@ BOOLEAN umi_sound_start_playback(u8 *cyclic_buf, u32 cyclic_size);
 void umi_sound_stop_playback(void);
 u64 umi_sound_get_position(void);
 void umi_sound_reset_position(void);
+void umi_sound_wait_ready(void);
 BOOLEAN umi_sound_voice(BOOLEAN on);
 void umi_sound_set_volume(s32 db_16_16, BOOLEAN muted);
 u32 umi_sound_attenuation(void);

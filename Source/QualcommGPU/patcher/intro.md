@@ -31,7 +31,7 @@ Patching alone is not enough for a working screen. It also needs these, each sta
 
 - Hex is in file order (little endian). `1f2003d5` is `nop`, `00008052` is `mov w0, #0` ("report success").
 - The RVA is the address inside the loaded driver. The file offset is where the bytes are on disk.
-- IDs: K = kernel driver, D = Direct3D 11 driver, T = Direct3D 12 driver, P = shader compiler, A/B/C/E = configuration files, S = SMMU driver.
+- IDs: K = kernel driver, D = Direct3D 11 driver, T = Direct3D 12 driver, P = shader compiler, F/G = Direct3D 11 and compiler for 32-bit ARM programs, H/J = the same for x86 programs, A/B/C/E = configuration files, S = SMMU driver.
 - The D3D11, D3D12 and compiler files hold the code twice, for arm64 and arm64ec programs, so their patches come in pairs.
 - Not listed one by one: the PE checksum, and Qualcomm's signature, which is removed because it no longer matches.
 - Many of the early kernel patches were found by comparing with Qualcomm's own SM8250 driver. They work together, but were not each tested alone.

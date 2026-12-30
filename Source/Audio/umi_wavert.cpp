@@ -215,8 +215,10 @@ class CUmiWaveRTStream : public IMiniportWaveRTStream, public CUnknown
         MmBuildMdlForNonPagedPool(mdl);
         m_buf = buf;
         m_buf_size = sz;
-        if (!m_capture)
+        if (!m_capture) {
+            umi_sound_wait_ready();
             umi_sound_reset_position();
+        }
         *AudioBufferMdl = mdl;
         *ActualSize = sz;
         *OffsetFromFirstPage = 0;

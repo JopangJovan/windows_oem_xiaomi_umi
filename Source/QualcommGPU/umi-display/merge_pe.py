@@ -86,6 +86,17 @@ for k, v in (('imp', ia + ib + bytes(20)), ('exc', xa + xb), ('rel', ra + rb)):
     data += v
 code = img[0x1000:tend]
 # 6. write: two section headers fit in the free part of the header; drop the old signature
+# calls in Qualcomm's code that go through a function of ours first (S_<address of the function> or a name)
+SITES = {b'S_34EAF0': 0x34FB60, b'S_34E550': 0x34FB8C, b'S_350FB0': 0x3515A4, b'S_34C260': 0x3459F4, b'S_353670': 0x34F9C0}
+rva = {e.name: e.address + DL for e in exp}
+fo = lambda r: pa.get_offset_from_rva(r)
+bl = lambda pc, to: 0x94000000 | (((to - pc) >> 2) & 0x3FFFFFF)
+for name, site in SITES.items():
+    assert u32(A, fo(site)) == bl(site, int(name[2:], 16)), name
+    struct.pack_into('<I', A, fo(site), bl(site, rva[name]))
+# 0x34F578: "smc" for the security program -> S_Secure(device), then on with the register clean-up at 0x34F5A4
+assert u32(A, fo(0x34F598)) == 0xD4000003
+struct.pack_into('<3I', A, fo(0x34F578), 0xAA1603E0, bl(0x34F57C, rva[b'S_Secure']), 0x14000000 | (0x34F5A4 - 0x34F580) >> 2)
 so = pa.sections[0].get_file_offset()
 n = pa.FILE_HEADER.NumberOfSections
 assert so + 40 * (n + 2) <= pa.OPTIONAL_HEADER.SizeOfHeaders and not any(A[so + 40 * n : so + 40 * (n + 2)])

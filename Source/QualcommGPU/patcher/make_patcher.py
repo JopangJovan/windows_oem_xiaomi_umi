@@ -6,7 +6,7 @@ Every changed byte must have an explanation here, otherwise this script stops. R
 import hashlib, json, struct, sys, contextlib, io
 from pathlib import Path
 import pefile
-from capstone import Cs, CS_ARCH_ARM64, CS_MODE_ARM
+from capstone import Cs, CS_ARCH_ARM64, CS_MODE_ARM, CS_ARCH_ARM, CS_MODE_THUMB
 
 R = Path('/ws')
 A = R / 'gpu-port/a690'
@@ -18,10 +18,12 @@ import patch_qcdx8280 as q
 
 md = Cs(CS_ARCH_ARM64, CS_MODE_ARM)
 md.skipdata = True
+thumb = Cs(CS_ARCH_ARM, CS_MODE_THUMB)
+thumb.skipdata = True
 
 
-def asm(b, pc):
-    return [f'{i.mnemonic} {i.op_str}'.strip() for i in md.disasm(b, pc)]
+def asm(b, pc, isa=md):
+    return [f'{i.mnemonic} {i.op_str}'.strip() for i in isa.disasm(b, pc)]
 
 
 # ---- explanations: kernel driver -------------------------------------------------------------------------------------------------
@@ -85,7 +87,7 @@ fix(0x333874, 'Skip the SC8280XP display controller start-up')
 fix(0x333AD4, 'Skip a call into the display part, report success')
 fix(0x3506A8, 'Skip loading the "zap" security firmware here; UEFI/TrustZone already has it')
 fix(0x34FD5C, 'Always take the branch that loads the Adreno 650 family chip ID')
-for r in (0x35722C, 0x35731C, 0x35739C, 0x357A1C, 0x357A84):
+for r in (0x35722C, 0x357A1C, 0x357A84):
     fix(r, 'Take the same path as Qualcomm\'s SM8250 driver when starting the GPU power controller (GMU/RSCC)')
 fix(0x357238, 'Report the RSCC power block as awake (1/2)')
 fix(0x35723C, 'Report the RSCC power block as awake (2/2)')
@@ -102,17 +104,17 @@ fix(0x34E7C4, 'CP_CHICKEN_DBG = 0x28800 (SM8250 value; A690 uses 0x28801)')
 fix(0x34EBCC, 'Use the 42-register pre-emption save list of the A650 (A690 has 50)')
 fix(0x34FA24, 'Always apply the A650 cache workaround (register 0x3848 = 1)')
 fix(0x34F8D4, 'Skip a bus-halt register that only exists on SC8280XP')
-fix(0x351310, 'Skip a register that only exists on SC8280XP (stop path)')
 fix(0x34EB1C, 'Use the 32-entry register protection list; the longer one names A660/A690 registers')
 fix(0x34EAF4, 'Leave register protection disabled while the list is written')
 fix(0x34EB84, 'Leave register protection disabled afterwards: it raised protection errors on the 650')
 fix(0x34F538, 'Skip an SC8280XP step just before the security call')
 fix(0x2F5070, 'Use 3-level (39-bit) GPU page tables')
 fix(0x34FC08, 'Skip a GMU register read that hangs the SM8250 bus')
-fix(0x027C5C, 'Report success for "GMU, wake up" on a warm reset, where it can never answer', 'reset')
-fix(0x351314, 'Use the cold-boot start-up path after a GPU reset', 'reset')
-fix(0x351320, 'Do not put the GMU to sleep while stopping for a reset', 'reset')
-fix(0x3592C0, 'Do not treat a missing "GMU start" answer after a reset as fatal', 'reset')
+fix(
+    0x34F574,
+    'A GPU reset takes the same way as the first start here. Our code at 0xB3D0 then does not ask the security firmware a second time, which would stop the phone',
+    'reset',
+)
 fix(0x35141C, 'Skip waiting for an SC8280XP bus-halt register during reset (it never answers)', 'reset')
 fix(0x016200, 'No register snapshot after a hang: reading it froze the bus (1/2)', 'reset')
 fix(0x016204, 'No register snapshot after a hang (2/2)', 'reset')
@@ -126,8 +128,8 @@ fix(0x007F44, 'Keep the GPU in power state F0')
 fix(0x34FCC0, 'Keep the graphics rail on after start')
 fix(0x357C08, 'No automatic power collapse between frames (1/2)')
 fix(0x357C14, 'No automatic power collapse between frames (2/2)')
-fix(0x354900, 'Speed change requests: do nothing, report success; the start speed stays (1/2)')
-fix(0x354904, 'Speed change requests (2/2)')
+fix(0x354900, 'Do not keep a list of performance counters to restore after a power collapse, which is off here; report success (1/2). It was once taken for the speed change function')
+fix(0x354904, 'Same (2/2)')
 fix(0x32BA74, 'Jump to the engine filter at 0xB2F8')
 fix(0x01EA04, 'Skip an SC8280XP-only power register write in each submission', 'regs')
 fix(0x01EA7C, 'Skip waiting for an SC8280XP-only power register in each submission', 'regs')
@@ -175,6 +177,14 @@ for r in [e[0] for e in q.SM8250_TIER3_ZAP_SMC]:
         r,
         'Ask TrustZone to resume the zap shader (SMC 0x42000205, 13), clear the shader power-collapse registers, then jump to 0xB3D0',
     )
+for r in (0x34F578, 0x34F57C, 0x34F580):
+    lab(
+        'secure',
+        'Start the GPU security program (SMC 0x42000205, 13) in our own function S_Secure, only at the first start, and repeat the call if TrustZone was interrupted; then go on with the register clean-up at 0x34F5A4',
+        r,
+    )
+for r, name in ((0x34FB60, 'register protection'), (0x34F9C0, 'memory registers'), (0x34FB8C, 'command processor'), (0x3515A4, 'interrupts'), (0x3459F4, 'queues')):
+    lab('diag', f'Step of a start or reset ({name}): goes through our function, which notes the step in the log', r)
 lab(
     'id',
     'Chip info block: family 113, SoC 449, revision 1.0 (SC8280XP), so the driver accepts the phone',
@@ -329,6 +339,7 @@ GROUPS = {
     'comp': 'Shader compiler',
     'video': 'Hardware video decoder',
     'level': 'Feature level',
+    'wow': '32-bit programs (the D and P numbers name the same change in the 64-bit files)',
 }
 # ---- explanations: D3D11 -----------------------------------------------------------------------------------------------------------
 U = {}
@@ -583,6 +594,28 @@ import compiler_650
 
 n = 'qcdxarm64xcompiler8280.dll'
 diff_pe(n, (X / n).read_bytes(), (D / n).read_bytes(), {r: ('comp', t) for r, _, _, t in compiler_650.PATCHES}, [])
+# ---- 32-bit programs: Direct3D 11 and its shader compiler, for ARM (Thumb code) and x86 (CHPE: ARM64 code inside) ----------------------------
+import wow32_650
+
+for n, tab in wow32_650.FILES.items():
+    a, b = (X / n).read_bytes(), (D / n).read_bytes()
+    pe = pefile.PE(data=a, fast_load=True)
+    s = pe.sections[0]
+    c = bytearray(a)
+    out = []
+    for r, o, w, text in tab:
+        out.append(dict(off=pe.get_offset_from_rva(s.VirtualAddress) + r - s.VirtualAddress, rva=r, old=o, new=w, group='wow', text=text, code=True, thumb='arm32' in n))
+    h = s.get_file_offset() + 8
+    if a[h : h + 4] != b[h : h + 4]:
+        out.append(dict(off=h, rva=h, old=a[h : h + 4].hex(), new=b[h : h + 4].hex(), group='wow', text='File header: the code section now also covers the added code'))
+    for f in out:
+        c[f['off'] : f['off'] + len(f['new']) // 2] = bytes.fromhex(f['new'])
+    o_ = pe.OPTIONAL_HEADER
+    end = o_.DATA_DIRECTORY[4].VirtualAddress
+    for x in (o_.get_file_offset() + 64, o_.DATA_DIRECTORY[4].get_file_offset(), o_.DATA_DIRECTORY[4].get_file_offset() + 4):
+        c[x : x + 4] = b[x : x + 4]
+    assert c[:end] == b[:end], n + ': unexplained difference'
+    files.append(dict(name=n, sha=hashlib.sha256(a).hexdigest(), size=len(a), pe=True, patches=out))
 # ---- configuration files --------------------------------------------------------------------------------------------------------------
 DISP, GPU = bytes.fromhex('e49a0736e8782d45af500cff78b2f1ca'), bytes.fromhex('12c733989232fb4fb0f42bd20e1f7f66')
 T = b'\0\0\x08\0'
@@ -698,6 +731,10 @@ for f in files:
         'qcdx12arm64xum8280.dll': 'T',
         'qcdxarm64xcompiler8280.dll': 'P',
         'qcsmmu8250.sys': 'S',
+        'qcdx11arm32um8280.dll': 'F',
+        'qcdxarm32compiler8280.dll': 'G',
+        'qcdx11chpeum8280.dll': 'H',
+        'qcdxchpecompiler8280.dll': 'J',
         'qcdxkmbase8280.bin': 'A',
         'qcdxkmbase8280_54.bin': 'B',
         'qcdxkmbase8280_75.bin': 'C',
@@ -802,12 +839,13 @@ for f in files:
                 else '| ID | File offset | Old hex | New hex | What it does |\n|---|---|---|---|---|\n'
             )
             for p in small:
+                isa = thumb if p.get('thumb') else md
                 t = p['text'].replace('|', '\\|')
                 w = lambda h: ' '.join(h[i : i + 8] for i in range(0, len(h), 8))
                 if f['pe']:
                     c = (
                         [
-                            ' ; '.join(asm(bytes.fromhex(p[k]), p['rva'])) if p.get('code') else 'data'
+                            ' ; '.join(asm(bytes.fromhex(p[k]), p['rva'], isa)) if p.get('code') else 'data'
                             for k in ('old', 'new')
                         ]
                         if p['new'] != 'REV'
@@ -831,7 +869,9 @@ for f in files:
                 )
                 continue
             m += '\n```\n'
-            if p.get('code'):
+            if p.get('thumb'):
+                m += f"old {p['old']}\nnew {p['new']}\n\n" + ''.join(x + '\n' for x in asm(bytes.fromhex(p['new']), p['rva'], thumb))
+            elif p.get('code'):
                 o, w = bytes.fromhex(p['old']), bytes.fromhex(p['new'])
                 ao, aw = asm(o, p['rva']), asm(w, p['rva'])
                 m += f"{'RVA':8}  {'old':8}  {'new':8}  new code\n"

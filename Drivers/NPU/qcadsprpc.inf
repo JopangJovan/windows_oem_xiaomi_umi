@@ -1,0 +1,91 @@
+;
+; Compute DSP (Hexagon 698, "NPU") of the Xiaomi Mi 10: runs programs on the DSP. Own driver of the project.
+;
+[Version]
+Signature   = "$WINDOWS NT$"
+Class       = System
+ClassGuid   = {4D36E97D-E325-11CE-BFC1-08002BE10318}
+Provider    = %MfgName%
+DriverVer   = 12/29/2026,1.0.0.1
+CatalogFile = qcadsprpc.cat
+PnpLockdown = 1
+
+[DestinationDirs]
+DefaultDestDir = 13
+Firmware0=12,"qcadsprpc"
+
+[SourceDisksNames]
+1 = %DiskName%,,,""
+
+[SourceDisksFiles]
+qcadsprpc.sys = 1
+"cdsp.b00"=1,fw
+"cdsp.b01"=1,fw
+"cdsp.b02"=1,fw
+"cdsp.b03"=1,fw
+"cdsp.b04"=1,fw
+"cdsp.b05"=1,fw
+"cdsp.b06"=1,fw
+"cdsp.b08"=1,fw
+"cdsp.b09"=1,fw
+"cdsp.b11"=1,fw
+"cdsp.mdt"=1,fw
+"fastrpc_shell_unsigned_3"=1,fw
+"libumi_npu_skel.so"=1,fw
+
+[Manufacturer]
+%MfgName% = Models,NTARM64.10.0...16299
+
+[Models.NTARM64.10.0...16299]
+%Npu.DeviceDesc% = Npu,ACPI\QCOM2560
+
+[Npu.NT]
+CopyFiles = Npu_CopyFiles
+CopyFiles=Firmware0
+
+[Npu_CopyFiles]
+qcadsprpc.sys
+
+[Npu.NT.HW]
+AddReg = Npu_Security
+
+; system and administrators: everything; programs of the signed-in user: read and write
+[Npu_Security]
+HKR,,Security,,"D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;BU)"
+
+[Npu.NT.Services]
+AddService = qcadsprpc,0x00000002,Npu_Service
+
+[Npu_Service]
+DisplayName   = %Npu.SvcDesc%
+ServiceType   = 1
+StartType     = 3
+ErrorControl  = 1
+ServiceBinary = %13%\qcadsprpc.sys
+
+[Npu.NT.Wdf]
+KmdfService = qcadsprpc,Npu_Wdf
+
+[Npu_Wdf]
+KmdfLibraryVersion = 1.31
+
+[Strings]
+MfgName        = "Xiaomi Mi 10 Windows Project"
+DiskName       = "Xiaomi Mi 10 NPU Driver Disk"
+Npu.DeviceDesc = "Hexagon 698 Compute DSP (NPU)"
+Npu.SvcDesc    = "Compute DSP call driver"
+
+[Firmware0]
+"cdsp.b00"
+"cdsp.b01"
+"cdsp.b02"
+"cdsp.b03"
+"cdsp.b04"
+"cdsp.b05"
+"cdsp.b06"
+"cdsp.b08"
+"cdsp.b09"
+"cdsp.b11"
+"cdsp.mdt"
+"fastrpc_shell_unsigned_3"
+"libumi_npu_skel.so"
