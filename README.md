@@ -26,12 +26,11 @@ Everything in `Drivers/` is the exact set that runs on the phone (2026-12-29).
 | 🧭 Sensor               |       | ✅ |
 | 🛡️ TPM                 | Not possible: Xiaomi's firmware has none | ❌ |
 | 👆 Touch                |       | ✅ |
-| 🔌 Charge               |       | ✅ |
+| 🔌 Charge               | Did not charge in the last test (USB-PD charger): the charger stays paused and the battery drains | ⚠️ |
 | 📳 Vibration motor      |       | ✅ |
-| 🔦 LED                  |       | ❌ |
 | 📸 Camera Flash         |       | ✅ |
 | 🏷️ NFC                 |       | ✅ |
-| 📸 Camera               |       | ❌ |
+| 📸 Camera               | Main, ultrawide and front cameras at 30 fps. Telephoto, macro and depth do not work | ⚠️ |
 | 🧬 Fingerprint scanner  |       | ❌ |
 
 ### Detailed status
@@ -79,7 +78,7 @@ Everything in `Drivers/` is the exact set that runs on the phone (2026-12-29).
 | 🎮 DirectX 12                |                                                  | ✅ |
 | 🌈 HDR                       |                                                  | ❌ |
 | 📡 5G                        |                                                  | ❌ |
-| ⚡ USB-PD fast charging      | Works at 5 V, 9 V is untested                    | ⚠️ |
+| ⚡ USB-PD fast charging      | 9 V is agreed with the charger, but the battery does not charge | ⚠️ |
 | 🔋 Wireless charging         | Under 2 W so far, the battery still drains       | ⚠️ |
 | 🔄 Reverse wireless charging |                                                  | ❌ |
 | 📺 IR blaster                |                                                  | ✅ |
