@@ -1,0 +1,20 @@
+# npubench: TensorFlow Lite with its Hexagon delegate on the NPU driver qcadsprpc. See README.md.
+cmake_minimum_required(VERSION 3.20)
+project(npubench C CXX)
+set(CMAKE_CXX_STANDARD 17)
+set(TF "" CACHE PATH "TensorFlow 2.17.0 source")
+set(HEXAGON_HEADERS "" CACHE PATH "unpacked hexagon_nn_headers_v1.20.0.9.tgz (the folder that holds hexagon/)")
+set(HEX ${TF}/tensorflow/lite/delegates/hexagon)
+set(TFLITE_ENABLE_XNNPACK OFF CACHE BOOL "")
+set(TFLITE_ENABLE_NNAPI OFF CACHE BOOL "")
+set(TFLITE_ENABLE_RUY ON CACHE BOOL "")
+add_subdirectory(${TF}/tensorflow/lite tflite EXCLUDE_FROM_ALL)
+file(GLOB DELEGATE ${HEX}/builders/*.cc)
+list(FILTER DELEGATE EXCLUDE REGEX "_test")
+add_executable(npubench bench.cc implementation.cc hexnn.c npu_remote.c ${DELEGATE}
+  ${HEX}/hexagon_delegate.cc ${HEX}/hexagon_delegate_kernel.cc ${HEX}/utils.cc
+  ${TF}/tensorflow/lite/delegates/utils/simple_delegate.cc)
+target_include_directories(npubench PRIVATE ${TF} ${HEXAGON_HEADERS} ${HEXAGON_HEADERS}/hexagon ${CMAKE_CURRENT_SOURCE_DIR}/..)
+target_link_libraries(npubench tensorflow-lite)
+target_link_options(npubench PRIVATE -static)
+set_source_files_properties(${HEX}/hexagon_delegate.cc PROPERTIES COMPILE_OPTIONS "-include;${CMAKE_CURRENT_SOURCE_DIR}/compat.h")

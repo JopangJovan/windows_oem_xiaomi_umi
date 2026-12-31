@@ -241,10 +241,10 @@ static NTSTATUS Call(FILECTX *f, const u8 *in, size_t inLen, u8 *out, size_t out
     if (inLen < sizeof c || outLen < 8)
         return STATUS_BUFFER_TOO_SMALL;
     RtlCopyMemory(&c, in, sizeof c);
-    if (!c.Handle || c.Handle > 8 || c.Method > 30 || c.Inputs > NPU_ARGS || c.Outputs > NPU_ARGS - c.Inputs)
+    if (!c.Handle || c.Handle > 8 || c.Method > 255 || (c.Method > 30 && (!c.Inputs || c.Length[0] < 4)) || c.Inputs > NPU_ARGS || c.Outputs > NPU_ARGS - c.Inputs)
         return STATUS_INVALID_PARAMETER;
     for (i = 0; i < c.Inputs + c.Outputs; i++) {
-        if (!c.Length[i] || c.Length[i] > NPU_POOL)
+        if (c.Length[i] > NPU_POOL) /* empty is allowed: a list with nothing in it */
             return STATUS_INVALID_PARAMETER;
         *(i < c.Inputs ? &inNeed : &outNeed) += (c.Length[i] + 7u) & ~7u;
     }

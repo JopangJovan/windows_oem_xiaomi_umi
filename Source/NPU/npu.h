@@ -3,7 +3,7 @@
  * the driver can be loaded: the DSP's memory accesses are not limited by the SMMU. */
 #pragma once
 
-#define NPU_ARGS 8u          /* buffers in one call */
+#define NPU_ARGS 16u         /* buffers in one call */
 #define NPU_POOL 0x400000u   /* data of one call, 4 MB, every buffer starts on a page of its own */
 #define NPU_E_SIZE 0x4E50
 

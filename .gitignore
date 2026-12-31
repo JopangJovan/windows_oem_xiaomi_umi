@@ -10,3 +10,4 @@ Firmware/persist_sensors/
 Drivers/GPU/qcdxwsaum.img
 *.key
 Source/NPU/npu.exe
+Source/NPU/nn.exe

@@ -40,7 +40,8 @@ NTSYSAPI NTSTATUS NTAPI ZwQueryDirectoryFile(HANDLE FileHandle, HANDLE Event, PI
 #define FASTRPC_MAX_CRCLIST 64u
 #define FASTRPC_ALIGN       128u
 #define FRPC_BUF_SZ         131072u
-#define LISTENER_BUF_SZ     65536u
+#define LISTENER_BUF_SZ     0x180000u /* the DSP reads a whole program file in one go: 1.2 MB for the neural network one */
+#define LISTENER_MEM        0x400000u /* both directions; a power of two */
 
 #pragma pack(push, 1)
 
@@ -705,7 +706,7 @@ static BOOLEAN frpc_submit_async(BOOLEAN is_kernel, u32 handle, u32 sc, FRPC_ARG
     BOOLEAN lst = handle == FASTRPC_LISTENER_HANDLE && n_in;
     u8 *va = lst ? g_lst_va : is_kernel ? g_ctl_va : g_frpc_va;
     u64 dma = lst ? g_lst_dma : is_kernel ? g_ctl_dma : g_frpc_dma;
-    u32 cap = lst ? 2u * FRPC_BUF_SZ : FRPC_BUF_SZ;
+    u32 cap = lst ? LISTENER_MEM : FRPC_BUF_SZ;
     if (!va || !umi_fastrpc_ready())
         return FALSE;
     u32 n = n_in + n_out;
@@ -779,7 +780,7 @@ static s32 frpc_invoke_sync(BOOLEAN is_kernel, u32 handle, u32 sc, FRPC_ARG *arg
     if (!frpc_submit_async(is_kernel, handle, sc, args, n_in, n_out, &ctx))
         return -3;
 
-    for (u64 end = umi_now_us() + timeout_ms * 1000ull; umi_now_us() < end;) {
+    for (u64 t0 = umi_now_us(), end = t0 + timeout_ms * 1000ull; umi_now_us() < end;) {
         umi_slpi_pump();
         cdsp_rpc_poll();
         if (g_rsp_got && g_rsp_ctx == ctx) {
@@ -794,7 +795,11 @@ static s32 frpc_invoke_sync(BOOLEAN is_kernel, u32 handle, u32 sc, FRPC_ARG *arg
             }
             return g_rsp_val;
         }
-        umi_sleep_ms(1);
+        /* most answers come within milliseconds, and a sleep lasts a whole timer tick (up to 16 ms) */
+        if (umi_now_us() - t0 < 30000)
+            KeStallExecutionProcessor(20);
+        else
+            umi_sleep_ms(1);
     }
     return -4;
 }
@@ -984,6 +989,10 @@ s32 cdsp_rpc_open(const char *name, u32 *h)
     static char es[256];
     u32 n = 0, in[2], out[2] = {0, 0};
     s32 rc;
+    /* Qualcomm's neural network program has an interface with a handle of its own: opened by its full address */
+    static const char nn[] = "file:///libhexagon_nn_skel.so?hexagon_nn_domains_skel_handle_invoke&_modver=1.0";
+    if (!strcmp(name, "hexagon_nn"))
+        name = nn;
     while (name[n])
         n++;
     n++;
@@ -1012,7 +1021,9 @@ BOOLEAN cdsp_rpc_memory(void) /* early, while big pieces of memory are still fre
 {
     if (!g_pool)
         g_pool = big(NPU_POOL, &g_pool_pa);
-    return g_pool != NULL;
+    if (!g_lst_va && (g_lst_va = big(LISTENER_MEM, &g_lst_dma)) != NULL)
+        g_lst_dma |= SLPI_FASTRPC_SID_SHIFT;
+    return g_pool != NULL && g_lst_va != NULL;
 }
 
 BOOLEAN cdsp_rpc_start(void)
@@ -1027,14 +1038,12 @@ BOOLEAN cdsp_rpc_start(void)
     }
     g_frpc_va = big(FRPC_BUF_SZ, &g_frpc_pa);
     g_frpc_dma = SLPI_FASTRPC_SID_SHIFT | g_frpc_pa;
-    g_lst_va = big(2 * FRPC_BUF_SZ, &g_lst_dma);
-    g_lst_dma |= SLPI_FASTRPC_SID_SHIFT;
     g_ctl_va = big(FRPC_BUF_SZ, &g_ctl_dma);
     g_ctl_dma |= SLPI_FASTRPC_SID_SHIFT;
     g_next2_in_buf = (u8 *)ExAllocatePool2(POOL_FLAG_NON_PAGED, LISTENER_BUF_SZ, UMI_TAG);
     g_next2_out_buf = (u8 *)ExAllocatePool2(POOL_FLAG_NON_PAGED, LISTENER_BUF_SZ, UMI_TAG);
     f = load_nt_file(NPU_FOLDER L"fastrpc_shell_unsigned_3", &fsz);
-    if (!f || !g_frpc_va || !g_lst_va || !g_ctl_va || !g_next2_in_buf || !g_next2_out_buf || !cdsp_rpc_memory()) {
+    if (!cdsp_rpc_memory() || !f || !g_frpc_va || !g_ctl_va || !g_next2_in_buf || !g_next2_out_buf) {
         umi_log("npu: no shell file or memory (%u)\n", fsz);
         return FALSE;
     }
@@ -1094,7 +1103,8 @@ s32 cdsp_rpc_call(u32 h, u32 method, const u32 *len, u32 n_in, u32 n_out, const 
         at += (len[i] + 4095u) & ~4095u;
     }
     umi_dsb();
-    rc = frpc_invoke_sync(FALSE, h, (method << 24) | (n_in << 16) | (n_out << 8), a, n_in, n_out, ms);
+    /* numbers from 31 on do not fit: 31 is sent and the number is the first word of the first input (the program's caller puts it there) */
+    rc = frpc_invoke_sync(FALSE, h, ((method < 31 ? method : 31) << 24) | (n_in << 16) | (n_out << 8), a, n_in, n_out, ms);
     if (rc) {
         umi_log("npu: call %u failed rc=%d (0x%x)\n", method, rc, (u32)rc);
         if (rc == -4)

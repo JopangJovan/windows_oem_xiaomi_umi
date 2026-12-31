@@ -73,7 +73,7 @@ Everything in `Drivers/` is the exact set that runs on the phone (2026-12-31).
 
 | Feature                     | Notes                                            | Status |
 |:----------------------------|:-------------------------------------------------|:------:|
-| 🧠 NPU (Hexagon 698)         | Runs programs made for it (`Source/NPU/npu.h`). Windows' own AI functions cannot use it | ⚠️ |
+| 🧠 NPU (Hexagon 698)         | Runs programs made for it, among them TensorFlow Lite image models ([test program](Source/NPU/tflite/README.md), needs a file from the phone's Android). Windows' own AI functions cannot use it | ⚠️ |
 | 🖥️ 90 Hz AMOLED             |                                                  | ✅ |
 | 🎮 DirectX 12                |                                                  | ✅ |
 | 🌈 HDR                       |                                                  | ❌ |
@@ -152,7 +152,7 @@ These are test-signed files. Patched files are not official Qualcomm drivers. Wh
 
 ## Known limits
 
-- Camera: the picture is processed on the CPU, at 30 fps. The Windows Camera app records without the hardware encoder, so recordings can lag. No 60 fps, no full-resolution photos.
+- Camera: the picture is processed on the CPU, at 30 fps. No 60 fps, no full-resolution photos.
 - Charging in Windows is not reliable yet. The charging protections in `Source/Battery` (they follow Android's temperature and voltage limits) have not run on a phone and are not in the package in `Drivers/Battery`. Do not use a swollen or damaged battery.
 - The camera light is a steady light only (at most 150 mA per LED), there is no flash for photos. NFC reads tags and cards; payments and card emulation are off.
 - The GPU speed and voltage follow the load (305 to 587 MHz), but the GPU never switches off completely when idle.

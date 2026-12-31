@@ -54,7 +54,6 @@ struct sensor {
     ULONG phy_number, phy_branch, timer_branch, timer_rcg;
     ULONG width, height;                    /* sensor output */
     ULONG red_x, red_y;                     /* position of red in the 2x2 color cell */
-    BOOLEAN turned;                         /* picture to be turned by 180 degrees */
     ULONG frame_lines;                      /* frame length at 30 fps */
     ULONG field_x0, field_x1, field_y0, field_y1; /* the part of the whole sensor the mode shows, in 1/1000 */
     const struct tuning *tuning;
@@ -65,7 +64,7 @@ static const struct sensor sensor_uw = {
     .mclk_gpio = 97, .mclk_rcg = 0x5054, .mclk_branch = 0x506C, .sda_gpio = 107, .reset_gpio = 0, .switches = 7,
     .dvdd = "ldof3", .dvdd_mv = 1200,
     .phy = 0x0AC6E000ULL, .phy_number = 2, .phy_branch = 0x605C, .timer_branch = 0x6058, .timer_rcg = 0,
-    .width = 4208, .height = 3120, .red_x = 1, .red_y = 1, .turned = TRUE, .frame_lines = 0x0C7C, .max_gain = 15 * 256,
+    .width = 4208, .height = 3120, .red_x = 1, .red_y = 1, .frame_lines = 0x0C7C, .max_gain = 15 * 256,
     .field_x1 = 1000, .field_y1 = 1000, .tuning = &tuning_uw,
 };
 static const struct sensor sensor_front = {
@@ -73,7 +72,7 @@ static const struct sensor sensor_front = {
     .mclk_gpio = 98, .mclk_rcg = 0x5070, .mclk_branch = 0x5088, .sda_gpio = 105, .reset_gpio = 109, .reset_tile = TLMM_NORTH, .switches = 6,
     .dvdd = "ldof4", .dvdd_mv = 1104,
     .phy = 0x0AC72000ULL, .phy_number = 4, .phy_branch = 0x609C, .timer_branch = 0x6098, .timer_rcg = 0x6080,
-    .width = 2592, .height = 1940, .red_x = 1, .red_y = 0, .turned = TRUE, .frame_lines = 2064, .max_gain = 16 * 256,
+    .width = 2592, .height = 1940, .red_x = 1, .red_y = 0, .frame_lines = 2064, .max_gain = 16 * 256,
     .field_x1 = 1000, .field_y1 = 1000, .tuning = &tuning_front,
 };
 /* switches 1, 2 and 4: PM8150L GPIO1, 4 and 3 (connection 4 needs the boot image's camera table with five connections) */
@@ -82,7 +81,7 @@ static const struct sensor sensor_main = {
     .mclk_gpio = 95, .mclk_rcg = 0x501C, .mclk_branch = 0x5034, .sda_gpio = 103, .reset_gpio = 62,
     .reset_tile = TLMM_SOUTH, .switches = 0x16, .dvdd = "ldof1", .dvdd_mv = 1104, .vaf = "ldof6", .trios = 3,
     .phy = 0x0AC70000ULL, .phy_number = 3, .phy_branch = 0x607C, .timer_branch = 0x6078, .timer_rcg = 0x6060,
-    .width = 4864, .height = 2736, .red_x = 1, .red_y = 0, .turned = TRUE, .frame_lines = 2838, .max_gain = 32 * 256,
+    .width = 4864, .height = 2736, .red_x = 1, .red_y = 0, .frame_lines = 2838, .max_gain = 32 * 256,
     .field_x0 = 96, .field_x1 = 904, .field_y0 = 198, .field_y1 = 802, .tuning = &tuning_main,
 };
 

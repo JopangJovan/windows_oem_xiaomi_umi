@@ -1,7 +1,7 @@
 /*
  * Cameras of the Xiaomi Mi 10 for Windows: an AVStream capture device with three filters, main, ultrawide and front. Our own
  * driver, not made or supported by Qualcomm. The raw frames of the sensor are turned into NV12 here: 2x2 cells to one
- * pixel, turned upright for the sensor's mounting and the screen's orientation; the picture processing is in isp.h.
+ * pixel, not mirrored or turned (the Camera app does that for the screen); the picture processing is in isp.h.
  */
 #include <ntddk.h>
 #include <windef.h>
@@ -282,12 +282,6 @@ static void capture_thread(PVOID context)
                 break;
             ULONG done = writing; /* the writer has moved on to the other buffer */
             writing ^= 1;
-            if (delivered % 8 == 7) {
-                ULONG turn = screen_turn(d->hw.sn);
-                if (turn != d->isp->turn)
-                    Log("screen: picture turned by %u", turn);
-                isp_turn(d->isp, turn);
-            }
             deliver(d, d->hw.buf[done], &busy);
             control(d);
             autofocus(d);

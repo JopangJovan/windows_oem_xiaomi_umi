@@ -46,4 +46,8 @@ rename('eb533d5d-2db6-40f8-97a9-494692014f07', 1, 'IMFDXGIDeviceManager')
 # Without the device it cannot use its texture path, so it must not see a picture as a texture either: it then locks every
 # picture as plain memory, which Windows does for textures too.
 rename('e7174cfa-1c9e-48b1-8866-626226bfc258', 2 if p.FILE_HEADER.Machine == 0xAA64 else 1, 'IMFDXGIBuffer')
+# The Camera app asks for two B-frames (AVEncMPVDefaultBPictureCount); once that is set the plugin refuses every
+# output format and Windows encodes on the CPU instead. Unknown to the plugin, the property is reported as unsupported
+# and the app leaves it out.
+rename('8d390aac-dc5c-4200-b57f-814d04babab2', 1, 'AVEncMPVDefaultBPictureCount')
 open(sys.argv[2], 'wb').write(d)

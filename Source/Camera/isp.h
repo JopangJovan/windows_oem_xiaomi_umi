@@ -40,9 +40,7 @@ struct band {
 struct isp {
     const struct sensor *sn;
     ULONG width, height;    /* of the frames handed out */
-    ULONG turn;             /* degrees the picture is turned for the screen: 0 or 180 */
     ULONG crop_w, crop_h;   /* part of the binned sensor it shows */
-    BOOLEAN flip;
     const UCHAR *raw;
     UCHAR *out;
     BOOLEAN quit, have_previous;
@@ -129,8 +127,6 @@ static void convert_lines(struct band *bd, ULONG first, ULONG last)
     struct statistics s = bd->s;
     for (ULONG y = first; y < last; y++) {
         ULONG by = (bin_h - crop_h) / 2 + y * crop_h / h;
-        if (p->flip)
-            by = bin_h - 1 - by;
         const UCHAR *top = raw_line(sn, p->raw, by * 2, stride, bd->rows[0]);
         const UCHAR *bottom = raw_line(sn, p->raw, by * 2 + 1, stride, bd->rows[1]);
         UCHAR *line = p->out + (SIZE_T)y * w, *uv = p->out + (SIZE_T)w * h + (SIZE_T)(y / 2) * w;
@@ -140,7 +136,7 @@ static void convert_lines(struct band *bd, ULONG first, ULONG last)
         pixels_unpack(top, bd->unpacked[0], sn->width);
         pixels_unpack(bottom, bd->unpacked[1], sn->width);
         pixels_bin(bd->unpacked[0], bd->unpacked[1], bd->bin[0], bd->bin[1], bd->bin[2], sn->width, red, BLACK);
-        for (ULONG x = 0; x < w; x++) { /* the output's columns, scaled and turned */
+        for (ULONG x = 0; x < w; x++) { /* the output's columns, scaled */
             ULONG bx = p->column[x];
             bd->in[0][x] = bd->bin[0][bx];
             bd->in[1][x] = bd->bin[1][bx];
@@ -251,106 +247,26 @@ static void convert(struct isp *p, const UCHAR *raw, UCHAR *out)
     p->have_previous = TRUE;
 }
 
-static BOOLEAN registry_dword(HANDLE root, PCWSTR path, PCWSTR value_name, ULONG *result, LONGLONG *written)
+/* which sensor pixels make the picture. Nothing is mirrored or turned for the screen: the Camera app does that itself
+ * from the screen's orientation (seen on screenshots in all four orientations), for front and rear cameras. */
+static void isp_layout(struct isp *p)
 {
-    UNICODE_STRING name, value;
-    OBJECT_ATTRIBUTES oa;
-    HANDLE key;
-    UCHAR buffer[sizeof(KEY_VALUE_PARTIAL_INFORMATION) + sizeof(ULONG)];
-    KEY_VALUE_PARTIAL_INFORMATION *v = (KEY_VALUE_PARTIAL_INFORMATION *)buffer;
-    ULONG length;
-    BOOLEAN found = FALSE;
-    RtlInitUnicodeString(&name, path);
-    RtlInitUnicodeString(&value, value_name);
-    InitializeObjectAttributes(&oa, &name, OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE, root, NULL);
-    if (!NT_SUCCESS(ZwOpenKey(&key, KEY_QUERY_VALUE, &oa)))
-        return FALSE;
-    if (NT_SUCCESS(ZwQueryValueKey(key, &value, KeyValuePartialInformation, buffer, sizeof(buffer), &length)) && v->Type == REG_DWORD) {
-        *result = *(ULONG *)v->Data;
-        found = TRUE;
-    }
-    if (found) {
-        UCHAR info[sizeof(KEY_BASIC_INFORMATION) + 64];
-        NTSTATUS status = ZwQueryKey(key, KeyBasicInformation, info, sizeof(info), &length);
-        *written = NT_SUCCESS(status) || status == STATUS_BUFFER_OVERFLOW ? ((KEY_BASIC_INFORMATION *)info)->LastWriteTime.QuadPart : 0;
-    }
-    ZwClose(key);
-    return found;
-}
-
-/* The screen's orientation: 0 portrait, 1 to 3 turned by 90 to 270 degrees. From the display configuration Windows
-   saved last (Rotation 1 to 4), which follows the tilt sensor and the Settings page. AutoRotation\LastOrientation
-   does not: it was seen to say landscape with the screen in portrait. */
-static ULONG screen_orientation(void)
-{
-    UNICODE_STRING root_name = RTL_CONSTANT_STRING(
-        L"\\Registry\\Machine\\SYSTEM\\CurrentControlSet\\Control\\GraphicsDrivers\\Configuration");
-    OBJECT_ATTRIBUTES oa;
-    HANDLE root;
-    ULONG orientation = 1, length;
-    LONGLONG newest = -1;
-    union {
-        KEY_BASIC_INFORMATION info;
-        UCHAR bytes[sizeof(KEY_BASIC_INFORMATION) + 256 * sizeof(WCHAR)];
-    } key;
-    WCHAR path[256 + 8];
-    InitializeObjectAttributes(&oa, &root_name, OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE, NULL, NULL);
-    if (!NT_SUCCESS(ZwOpenKey(&root, KEY_ENUMERATE_SUB_KEYS, &oa)))
-        return orientation;
-    for (ULONG i = 0; NT_SUCCESS(ZwEnumerateKey(root, i, KeyBasicInformation, &key, sizeof(key), &length)); i++) {
-        ULONG n = key.info.NameLength / sizeof(WCHAR), rotation;
-        LONGLONG written;
-        if (n > 256)
-            continue;
-        RtlCopyMemory(path, key.info.Name, n * sizeof(WCHAR));
-        RtlCopyMemory(path + n, L"\\00\\00", 7 * sizeof(WCHAR));
-        if (registry_dword(root, path, L"Rotation", &rotation, &written) && rotation >= 1 && rotation <= 4 && written > newest) {
-            newest = written;
-            orientation = rotation - 1;
-        }
-    }
-    ZwClose(root);
-    return orientation;
-}
-
-/* Whether to turn the picture (degrees) for the screen as it is now; the sensors' pictures are upright with the phone's
-   right edge down (orientation 1). Seen with the Camera app: in landscape it shows the frames as they come; in portrait
-   it turns them 90 degrees clockwise itself. So: rear camera 180 except in orientation 1, front camera 180 only in
-   orientation 3. */
-static ULONG screen_turn(const struct sensor *sn)
-{
-    static const ULONG rear[4] = {180, 0, 180, 180}, front[4] = {0, 0, 0, 180};
-    ULONG orientation = screen_orientation();
-    return sn == &sensor_front ? front[orientation] : rear[orientation];
-}
-
-/* which sensor pixels make the picture, for a turn; between frames only */
-static void isp_turn(struct isp *p, ULONG turn)
-{
-    if (turn == p->turn)
-        return;
     const struct sensor *sn = p->sn;
     ULONG bin_w = sn->width / 2, bin_h = sn->height / 2, w = p->width, h = p->height;
     p->crop_w = bin_w >= 1920 && sn != &sensor_main ? 1920 : bin_w;
     p->crop_h = p->crop_w * 9 / 16;
-    p->turn = turn;
-    p->flip = sn->turned != (turn == 180);
     p->have_previous = FALSE;
     ULONG crop_w = p->crop_w, crop_h = p->crop_h;
     for (ULONG x = 0; x < w; x++) {
         ULONG bx = (bin_w - crop_w) / 2 + x * crop_w / w;
-        p->column[x] = (USHORT)(p->flip ? bin_w - 1 - bx : bx);
+        p->column[x] = (USHORT)bx;
     }
     /* lens shading: the grid covers the whole sensor; find where each output point lies on it (in 1/65536 of it) */
     for (ULONG j = 0; j < h / 16 + 2; j++) {
         ULONG by = (bin_h - crop_h) / 2 + min(j * 16, h - 1) * crop_h / h;
-        if (p->flip)
-            by = bin_h - 1 - by;
         ULONG v = (ULONG)((sn->field_y0 + (ULONG64)(2 * by + 1) * (sn->field_y1 - sn->field_y0) / sn->height) * 65536 / 1000);
         for (ULONG i = 0; i < w / 16 + 1; i++) {
             ULONG bx = (bin_w - crop_w) / 2 + min(i * 16, w - 1) * crop_w / w;
-            if (p->flip)
-                bx = bin_w - 1 - bx;
             ULONG u = (ULONG)((sn->field_x0 + (ULONG64)(2 * bx + 1) * (sn->field_x1 - sn->field_x0) / sn->width) * 65536 / 1000);
             ULONG gx = min(u * 16 >> 16, 15), gy = min(v * 12 >> 16, 11);
             ULONG fx = u * 16 - (gx << 16), fy = v * 12 - (gy << 16);
@@ -445,8 +361,7 @@ static void isp_start(struct isp *p, const struct sensor *sn, ULONG w, ULONG h)
     p->total = 30000ull * 4 * GAIN_1X;
     p->saturation = 256;
     color_matrix(p);
-    p->turn = ~0u;
-    isp_turn(p, screen_turn(sn));
+    isp_layout(p);
     OBJECT_ATTRIBUTES oa;
     InitializeObjectAttributes(&oa, NULL, OBJ_KERNEL_HANDLE, NULL, NULL);
     for (ULONG i = 0; i < WORKERS; i++) {

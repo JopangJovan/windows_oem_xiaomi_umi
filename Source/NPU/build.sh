@@ -53,3 +53,6 @@ clang "${F[@]}" -c $H/npu.c -o $T/npu.obj
 clang "${F[@]}" -c $T/start.c -o $T/start.obj
 lld-link /subsystem:console /machine:arm64 /entry:start /nodefaultlib /out:$H/npu.exe $T/npu.obj $T/start.obj \
     $(find $L -ipath '*arm64*' -iname kernel32.lib | head -1) $(find $L -ipath '*arm64*' -iname ucrt.lib | head -1)
+clang "${F[@]}" -c $H/nn.c -o $T/nn.obj
+lld-link /subsystem:console /machine:arm64 /entry:start /nodefaultlib /out:$H/nn.exe $T/nn.obj $T/start.obj \
+    $(find $L -ipath '*arm64*' -iname kernel32.lib | head -1) $(find $L -ipath '*arm64*' -iname ucrt.lib | head -1)
