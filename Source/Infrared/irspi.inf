@@ -4,7 +4,7 @@ Signature="$WINDOWS NT$"
 Class=HIDClass
 ClassGuid={745a17a0-74d3-11d0-b6fe-00a0c90f57da}
 Provider=%Provider%
-DriverVer=12/29/2026,1.0.0.2
+DriverVer=12/31/2026,1.0.0.3
 CatalogFile=irspi.cat
 PnpLockdown=1
 
@@ -54,5 +54,5 @@ KmdfLibraryVersion=1.31
 
 [Strings]
 Provider="UMI development"
-Device="Xiaomi Mi 10 Infrared Transmitter (SPI)"
-Disk="Mi 10 Infrared Package"
+Device="SPI Infrared Transmitter"
+Disk="SPI Infrared Driver Disk"

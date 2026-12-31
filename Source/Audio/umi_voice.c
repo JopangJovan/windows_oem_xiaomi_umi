@@ -428,10 +428,10 @@ BOOLEAN umi_voice_get(u32 what)
 }
 
 #ifdef UMI_VOICE_TEST
-/* only for tests: the key Services\\UmiAudio\\NoEchoRemoval turns it off, also during a call */
+/* only for tests: the key Services\\cs35l41\\NoEchoRemoval turns it off, also during a call */
 static BOOLEAN echo_removal(void)
 {
-    return !NT_SUCCESS(RtlCheckRegistryKey(RTL_REGISTRY_SERVICES, L"UmiAudio\\NoEchoRemoval"));
+    return !NT_SUCCESS(RtlCheckRegistryKey(RTL_REGISTRY_SERVICES, L"cs35l41\\NoEchoRemoval"));
 }
 #else
 #define echo_removal() TRUE

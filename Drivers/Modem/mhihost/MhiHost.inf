@@ -7,7 +7,7 @@ Class=System
 ClassGuid={4d36e97d-e325-11ce-bfc1-08002be10318}
 Provider = %ProviderName%
 CatalogFile=mhihost.cat
-DriverVer = 09/29/2022,18.52.1.3
+DriverVer = 12/31/2026,18.52.1.4
 PnpLockdown=1
 
 ; ================= Class section =====================
@@ -128,7 +128,7 @@ PCI\VEN_17CB&DEV_0302.DeviceDesc = "MDM9x55"
 PCI\VEN_17CB&DEV_0303.DeviceDesc = "MDM9x65"
 PCI\VEN_17CB&DEV_0305.DeviceDesc = "SDX50M"
 PCI\VEN_17CB&DEV_0304.DeviceDesc = "SDX24"
-PCI\VEN_17CB&DEV_0306.DeviceDesc = "SDX55"
+PCI\VEN_17CB&DEV_0306.DeviceDesc = "Snapdragon(TM) X55 5G Modem"
 PCI\VEN_17CB&DEV_0308.DeviceDesc = "SDX65"
 PCI\VEN_18D7&DEV_0100.DeviceDesc = "EM7565_QC"
 MhiHost.SVCDESC = "Modem Host Interface Service"

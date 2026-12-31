@@ -3,15 +3,15 @@ Signature="$WINDOWS NT$"
 Class=MEDIA
 ClassGUID={4d36e96c-e325-11ce-bfc1-08002be10318}
 Provider=%Mfg%
-DriverVer=12/29/2026,0.3.0.3
-CatalogFile=umi-audio.cat
+DriverVer=12/31/2026,0.3.0.4
+CatalogFile=cs35l41.cat
 PnpLockdown=1
 
 [SourceDisksNames]
 1=%Disk%,,,""
 
 [SourceDisksFiles]
-umi-audio.sys=1
+cs35l41.sys=1
 "adsp.b00"=1,fw
 "adsp.b01"=1,fw
 "adsp.b02"=1,fw
@@ -38,70 +38,70 @@ umi-audio.sys=1
 
 [DestinationDirs]
 DefaultDestDir=12
-Firmware0=12,"umi-audio"
+Firmware0=12,"cs35l41"
 
 [Manufacturer]
-%Mfg%=UmiAudio,NTARM64
+%Mfg%=cs35l41,NTARM64
 
-[UmiAudio.NTARM64]
-%DeviceDesc%=UmiAudio_Install,ACPI\UMI0005
+[cs35l41.NTARM64]
+%DeviceDesc%=cs35l41_Install,ACPI\UMI0005
 
-[UmiAudio_Install]
+[cs35l41_Install]
 Include=ks.inf,wdmaudio.inf
 Needs=KS.Registration,WDMAUDIO.Registration
-CopyFiles=UmiAudio_CopyFiles
+CopyFiles=cs35l41_CopyFiles
 CopyFiles=Firmware0
-AddReg=UmiAudio_AddReg
+AddReg=cs35l41_AddReg
 
-[UmiAudio_Install.Interfaces]
-AddInterface=%KSCATEGORY_AUDIO%,%KSNAME_Wave%,UmiAudio.Interface.Wave
-AddInterface=%KSCATEGORY_RENDER%,%KSNAME_Wave%,UmiAudio.Interface.Wave
-AddInterface=%KSCATEGORY_REALTIME%,%KSNAME_Wave%,UmiAudio.Interface.Wave
-AddInterface=%KSCATEGORY_AUDIO%,%KSNAME_Topology%,UmiAudio.Interface.Topology
-AddInterface=%KSCATEGORY_TOPOLOGY%,%KSNAME_Topology%,UmiAudio.Interface.Topology
+[cs35l41_Install.Interfaces]
+AddInterface=%KSCATEGORY_AUDIO%,%KSNAME_Wave%,cs35l41.Interface.Wave
+AddInterface=%KSCATEGORY_RENDER%,%KSNAME_Wave%,cs35l41.Interface.Wave
+AddInterface=%KSCATEGORY_REALTIME%,%KSNAME_Wave%,cs35l41.Interface.Wave
+AddInterface=%KSCATEGORY_AUDIO%,%KSNAME_Topology%,cs35l41.Interface.Topology
+AddInterface=%KSCATEGORY_TOPOLOGY%,%KSNAME_Topology%,cs35l41.Interface.Topology
 
-[UmiAudio.Interface.Wave]
-AddReg=UmiAudio.Interface.Wave.AddReg
+[cs35l41.Interface.Wave]
+AddReg=cs35l41.Interface.Wave.AddReg
 
-[UmiAudio.Interface.Wave.AddReg]
+[cs35l41.Interface.Wave.AddReg]
 HKR,,FriendlyName,,%WaveName%
 HKR,,CLSID,,%Proxy.CLSID%
 
-[UmiAudio.Interface.Topology]
-AddReg=UmiAudio.Interface.Topology.AddReg
+[cs35l41.Interface.Topology]
+AddReg=cs35l41.Interface.Topology.AddReg
 
-[UmiAudio.Interface.Topology.AddReg]
+[cs35l41.Interface.Topology.AddReg]
 HKR,,FriendlyName,,%TopoName%
 
-[UmiAudio_CopyFiles]
-umi-audio.sys
+[cs35l41_CopyFiles]
+cs35l41.sys
 
-[UmiAudio_AddReg]
+[cs35l41_AddReg]
 HKR,,AssociatedFilters,,"wdmaud,swmidi,redbook"
-HKR,,Driver,,umi-audio.sys
+HKR,,Driver,,cs35l41.sys
 HKR,Drivers,SubClasses,,"wave,mixer"
 HKR,Drivers\wave\wdmaud.drv,Driver,,wdmaud.drv
 HKR,Drivers\mixer\wdmaud.drv,Driver,,wdmaud.drv
 HKR,Drivers\wave\wdmaud.drv,Description,,%DeviceDesc%
 HKR,Drivers\mixer\wdmaud.drv,Description,,%DeviceDesc%
 
-[UmiAudio_Install.Services]
-AddService=UmiAudio,0x00000002,UmiAudio_Service
+[cs35l41_Install.Services]
+AddService=cs35l41,0x00000002,cs35l41_Service
 
-[UmiAudio_Service]
+[cs35l41_Service]
 DisplayName=%ServiceDesc%
 ServiceType=1
 StartType=3
 ErrorControl=1
-ServiceBinary=%12%\umi-audio.sys
+ServiceBinary=%12%\cs35l41.sys
 
 [Strings]
 Mfg="UMI development"
-Disk="UMI Audio Driver Disk"
-DeviceDesc="Xiaomi Mi 10 Stereo Speakers"
-ServiceDesc="Xiaomi Mi 10 Stereo Speakers Driver"
-WaveName="Xiaomi Mi 10 Speakers Wave"
-TopoName="Xiaomi Mi 10 Speakers Topology"
+Disk="Cirrus Logic CS35L41 Audio Driver Disk"
+DeviceDesc="Cirrus Logic CS35L41 Audio Device"
+ServiceDesc="Cirrus Logic CS35L41 Audio Device"
+WaveName="CS35L41 Speakers Wave"
+TopoName="CS35L41 Speakers Topology"
 Proxy.CLSID="{17CCA71B-ECD7-11D0-B908-00A0C9223196}"
 KSCATEGORY_AUDIO="{6994AD04-93EF-11D0-A3CC-00A0C9223196}"
 KSCATEGORY_RENDER="{65E8773E-8F56-11D0-A3B9-00A0C9223196}"

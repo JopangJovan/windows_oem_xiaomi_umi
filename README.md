@@ -101,14 +101,28 @@ The GPU driver (`Drivers/GPU`) is Qualcomm's Adreno 690 driver, patched for the 
 
 | Folder | What it is | Changed? |
 |---|---|---|
-| `qmuxmdm`, `qmuxmdmextension`, `qcgnss`, `qcmbbnetadapter` | Qualcomm's QMUX, location and mobile network drivers | No |
-| `mhihost` | Qualcomm's PCIe modem driver | **Patched**: one number, it waits 1 s and not 120 s for a service this modem does not have (`Source/Modem/make_mhihost.py`) |
+| `qmuxmdm`, `qmuxmdmextension`, `qcgnss` | Qualcomm's QMUX and location drivers | No |
+| `qcmbbnetadapter` | Qualcomm's mobile network driver | Device name in the INF |
+| `mhihost` | Qualcomm's PCIe modem driver | **Patched**: one number, it waits 1 s and not 120 s for a service this modem does not have (`Source/Modem/make_mhihost.py`). Device name in the INF |
 | `qcipcmux` | `qcipcmux.sys` (messages between Qualcomm's drivers and this modem, files for its radio) and `qcmdmefs.sys` (answers the modem's file system) | **Our own drivers**, not made or supported by Qualcomm |
 | `qcipcmux` | `qcipcpipe.sys`, `qcefspipe.sys` | **Patched** copies of Qualcomm's `qcqmuxpcie.sys` with other channel numbers (`Source/Modem/make_pipe.py`) |
 | `qcmbbqmi` | `qcmbbqmi.sys`: starts the SIM and translates Windows' mobile network messages (MBIM) for this modem, which only knows QMI. Sits under `qcmbbnetadapter` | **Our own driver**, not made or supported by Qualcomm |
 | `qcwmril8250`, `qcwmril_mbb_ext8250`, `RilAdaptation` | Qualcomm's radio interface for calls and SMS (`WMRil.dll`) and Microsoft's service that runs it | No |
 | `emb` | Microsoft's `CellUserModeInterconnect.sys`, `cellmux` and `rilproxy` | Drivers no, **our own INF**: the interconnect may only run once, or Windows stops with 0x139 |
 | `WindowsPhone/*` | Phone lines, messages, call window and SIM services of the [WOA Project](https://github.com/WOA-Project), MIT license, with files of older Windows builds | Signed again. **Patched**: `CellularLineAdapter.dll` for the phone service of build 22621 (`Source/Modem/ril/patch_line_adapter.py`); one Windows class is left alone in `PhoneLines.inf`; four parts are not installed |
+
+### Audio, battery, Bluetooth, touch, vibration and sensors
+
+| Folder | What it is | Changed? |
+|---|---|---|
+| `Audio` | `cs35l41`: speakers, microphones and call sound (the two CS35L41 amplifiers and the audio DSP) | **Our own driver**, not made or supported by Cirrus Logic or Qualcomm |
+| `Battery` | `qcbattmngr8250`: battery and charger | **Our own driver**, not made or supported by Qualcomm |
+| `Bluetooth` | `qcbtfmuart8250`: Bluetooth over the serial port | **Our own driver**, not made or supported by Qualcomm |
+| `Touch` | `fts521`: the touch screen | **Our own driver**, not made or supported by STMicroelectronics |
+| `Haptics` | `qchwnhaptics8250`: the AW8697 vibration motor | **Our own driver**, not made or supported by Qualcomm or Awinic |
+| `Sensors` | `qcSensors8250`: the sensor DSP and its sensors | **Our own driver**, not made or supported by Qualcomm |
+
+Our drivers carry the names that the drivers of the vendors use for the same part, so Windows shows them like on other devices. The publisher shown is this project, and the tables here say which are ours.
 
 ### NFC, camera light and infrared
 
@@ -128,7 +142,7 @@ The GPU driver (`Drivers/GPU`) is Qualcomm's Adreno 690 driver, patched for the 
 
 | Folder | What it is | Changed? |
 |---|---|---|
-| `NPU` | `qcadsprpc`: starts the compute DSP (Hexagon 698) and passes calls to it, the job of Android's `adsprpc` | **Our own driver**, not made or supported by Qualcomm. The DSP firmware inside is Qualcomm's, from Xiaomi's Android |
+| `NPU` | `qcadsprpc8250`: starts the compute DSP (Hexagon 698) and passes calls to it, the job of Android's `adsprpc` | **Our own driver**, not made or supported by Qualcomm. The DSP firmware inside is Qualcomm's, from Xiaomi's Android |
 
 These are test-signed files. Patched files are not official Qualcomm drivers. What was changed, instruction by instruction: [GPU](Source/QualcommGPU/patcher/PATCHES.md), and the scripts in `Source/SoC`.
 
@@ -137,8 +151,8 @@ These are test-signed files. Patched files are not official Qualcomm drivers. Wh
 - **UEFI:** you need an image built from the current [Mu-Silicium](https://github.com/JopangJovan/Mu-Silicium) (`umiPkg`), which has the matching ACPI tables and bus setup. `Platform/ACPI` is a copy of these tables. The build also needs the UEFI firmware files of this phone: after you have cloned Mu-Silicium with its submodules, copy `Platform/UEFI/Binaries/umi` from here to `Mu-Silicium/Binaries/umi`. With an older UEFI image, touch, vibration, battery, sensors and GPU will not work.
 - **Firmware is included:** every driver package brings the firmware it needs (video, sound DSP, amplifiers, sensor DSP, vibration, modem radio files, Wi-Fi, Bluetooth), and Windows copies it when it installs the driver. It comes from Xiaomi's firmware for the Mi 10 (`umi`) and belongs to its owners. Do not use it on another model.
 - **Calibration is not included, because it is different on every phone. Nothing has to be copied:** the sound and sensor drivers read it from the phone's own Android partition `persist` (ext4, so Windows shows no drive letter for it). They only read, nothing is written there. Do not erase that partition. Files copied by hand are only used if the partition cannot be read:
-  - Speakers: `cs35l41_cal.bin` and `cs35l41_cal_right.bin` go to `C:\Windows\System32\drivers\umi-audio\`. Without any calibration the driver uses a default value.
-  - Sensors: copy your phone's `/mnt/vendor/persist/sensors/` + `/vendor/etc/sensors/sns_reg_config` + `/vendor/etc/sensors/config/*.json` to `C:\Windows\System32\drivers\umi-sensors\persist_sensors\`. The sensors have not been tested without these files.
+  - Speakers: `cs35l41_cal.bin` and `cs35l41_cal_right.bin` go to `C:\Windows\System32\drivers\cs35l41\`. Without any calibration the driver uses a default value.
+  - Sensors: copy your phone's `/mnt/vendor/persist/sensors/` + `/vendor/etc/sensors/sns_reg_config` + `/vendor/etc/sensors/config/*.json` to `C:\Windows\System32\drivers\qcSensors8250\persist_sensors\`. The sensors have not been tested without these files.
 - **Modem and GPS (optional, not done by `install-all.bat`)**: the modem stays off until you allow it. If it runs in a Windows without these drivers, the phone resets after about a minute, so keep this order. These steps come from our own phone and have not been repeated on a fresh Windows:
   1. Create an empty file `umi-modem.install` on the EFI partition (the one with `UMI_ESP_TARGET.TAG`) and restart: Windows sees the modem, but it does not run yet.
   2. Install all packages in `Drivers\Modem` with `pnputil /add-driver <inf> /install`.

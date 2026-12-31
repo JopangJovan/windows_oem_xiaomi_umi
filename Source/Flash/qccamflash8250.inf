@@ -4,7 +4,7 @@ Signature="$WINDOWS NT$"
 Class=Camera
 ClassGuid={ca3e7ab9-b4c3-4ae6-8251-579ef933890f}
 Provider=%Provider%
-DriverVer=12/29/2026,1.0.0.2
+DriverVer=12/31/2026,1.0.0.3
 CatalogFile=qccamflash8250.cat
 PnpLockdown=1
 
@@ -54,5 +54,5 @@ KmdfLibraryVersion=1.31
 
 [Strings]
 Provider="UMI development"
-Device="Xiaomi Mi 10 Camera Flash Light (PM8150L)"
-Disk="Mi 10 Camera Flash Package"
+Device="Qualcomm(R) Spectra(TM) 480 ISP Camera Flash Device"
+Disk="Qualcomm Camera Flash Driver Disk"

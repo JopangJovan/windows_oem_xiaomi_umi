@@ -89,28 +89,28 @@ clean() {
 
 build_audio() {
     clean Audio
-    EXTRA="${ULTRA_TEST:+-DUMI_ULTRA_TEST} ${VOICE_TEST:+-DUMI_VOICE_TEST}" driver Audio umi-audio DriverEntry \
+    EXTRA="${ULTRA_TEST:+-DUMI_ULTRA_TEST} ${VOICE_TEST:+-DUMI_VOICE_TEST}" driver Audio cs35l41 DriverEntry \
         "umi_adsp.c umi_cs35l41.c umi_mic.c umi_sound.c umi_tune.c umi_voice.c umi_wavert.cpp" "portcls stdunk ksguid" # umi_mic.c includes umi_ultra.c
-    package Audio umi-audio 'ACPI\UMI0005' audio umi-audio
+    package Audio cs35l41 'ACPI\UMI0005' audio cs35l41
 }
 
 build_battery() {
     clean Battery
-    driver Battery umi-battery FxDriverEntry umi_battery.c battc
-    package Battery umi-battery 'ACPI\UMI0006'
+    driver Battery qcbattmngr8250 FxDriverEntry umi_battery.c battc
+    package Battery qcbattmngr8250 'ACPI\UMI0006'
 }
 
 build_bluetooth() {
     clean Bluetooth
-    driver Bluetooth umi-bt FxDriverEntry umi_bt.c ""
+    driver Bluetooth qcbtfmuart8250 FxDriverEntry umi_bt.c ""
     cp "$SRC"/../Drivers/Bluetooth/{htbtfw20.tlv,htnv20.bin} "$SRC/Bluetooth/out/"
-    package Bluetooth umi-bt 'ACPI\UMI0007'
+    package Bluetooth qcbtfmuart8250 'ACPI\UMI0007'
 }
 
 build_buttons() {
     clean Buttons
-    driver Buttons umi-buttons FxDriverEntry umi-buttons.c vhfkm
-    package Buttons umi-buttons 'ACPI\UMI0004'
+    driver Buttons qcbuttons8250 FxDriverEntry qcbuttons8250.c vhfkm
+    package Buttons qcbuttons8250 'ACPI\UMI0004'
 }
 
 build_camera() {
@@ -125,14 +125,15 @@ build_flash() {
     package Flash qccamflash8250 'ACPI\QCOM252A'
 }
 build_infrared() {
+    clean Infrared
     driver Infrared irspi FxDriverEntry irspi.c ""
     package Infrared irspi 'ACPI\UMI000C'
 }
 
 build_haptics() {
     clean Haptics
-    driver Haptics umi-haptics FxDriverEntry umi_haptics.c "mshwnclxstub vhfkm"
-    package Haptics umi-haptics 'ACPI\UMI000A' haptics umi-haptics
+    driver Haptics qchwnhaptics8250 FxDriverEntry umi_haptics.c "mshwnclxstub vhfkm"
+    package Haptics qchwnhaptics8250 'ACPI\UMI000A' haptics qchwnhaptics8250
 }
 
 build_modem() {
@@ -187,22 +188,22 @@ PY
 
 build_npu() { # the DSP program (skel/) and the test program npu.exe are built by NPU/build.sh
     clean NPU
-    driver NPU qcadsprpc FxDriverEntry "qcadsprpc.c cdsp_rpc.c umi_cdsp.c" wdmsec
+    driver NPU qcadsprpc8250 FxDriverEntry "qcadsprpc.c cdsp_rpc.c umi_cdsp.c" wdmsec
     bash "$SRC/NPU/build.sh"
-    package NPU qcadsprpc 'ACPI\QCOM2560' cdsp qcadsprpc
+    package NPU qcadsprpc8250 'ACPI\QCOM2560' cdsp qcadsprpc8250
 }
 
 build_sensors() {
     clean Sensors
-    driver Sensors umi-sensors FxDriverEntry \
+    driver Sensors qcSensors8250 FxDriverEntry \
         "umi_board_sns.c umi_fastrpc.c umi_hid_sns.c umi_qmi_sns.c umi_sensors_main.c umi_slpi.c" vhfkm
-    package Sensors umi-sensors 'ACPI\UMI0009' sensors umi-sensors
+    package Sensors qcSensors8250 'ACPI\UMI0009' sensors qcSensors8250
 }
 
 build_touch() {
     clean Touch
-    driver Touch umi-touch FxDriverEntry umi_touch.c vhfkm
-    package Touch umi-touch 'ACPI\UMI0003'
+    driver Touch fts521 FxDriverEntry umi_touch.c vhfkm
+    package Touch fts521 'ACPI\UMI0003'
 }
 
 ALL="audio battery bluetooth buttons camera flash haptics infrared modem mbb nfc npu sensors touch"

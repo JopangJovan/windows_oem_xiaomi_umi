@@ -6,7 +6,7 @@ Class=Extension
 ClassGuid={e2f84ce7-8efa-411c-aa69-97454ca4cb57}
 ExtensionId={4B0E6E1B-6B7E-4C53-9E61-5C2A0C7E55D5}
 Provider=%Provider%
-DriverVer=12/29/2026,1.0.0.37
+DriverVer=12/31/2026,1.0.0.38
 CatalogFile=qcipcmux.cat
 PnpLockdown=1
 
@@ -995,11 +995,11 @@ ServiceBinary=%13%\qcipcmux.sys
 
 [Strings]
 Provider="UMI development"
-Desc="SDX55 IPC Router Transport"
-PipeDesc="SDX55 MHI Pipe (IPC Router)"
-EfsPipeDesc="SDX55 MHI Pipe (File System)"
-EfsDesc="SDX55 File System Service"
-Disk="SDX55 IPC Router Transport Package"
+Desc="Qualcomm(R) Snapdragon(TM) X55 5G Data IPC Router Device"
+PipeDesc="Qualcomm(R) Snapdragon(TM) X55 5G MHI IPC Router Pipe Device"
+EfsPipeDesc="Qualcomm(R) Snapdragon(TM) X55 5G MHI File System Pipe Device"
+EfsDesc="Qualcomm(R) Snapdragon(TM) X55 5G Remote FileSystem Device"
+Disk="Snapdragon X55 IPC Router Driver Disk"
 
 [Firmware0]
 "mbn_auto_hw.txt"

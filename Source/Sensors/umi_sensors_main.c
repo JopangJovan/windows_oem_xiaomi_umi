@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: BSD-2-Clause-Patent */
-/* Xiaomi Mi 10 (umi) SLPI Sensor Hub Stage 1 Driver (umi-sensors.sys) */
+/* Xiaomi Mi 10 (umi) SLPI Sensor Hub Stage 1 Driver (qcSensors8250.sys) */
 
 #include "umi_sensors.h"
 #include <wdf.h>
@@ -14,7 +14,7 @@ void umi_log_init(void)
     UNICODE_STRING path;
     OBJECT_ATTRIBUTES oa;
     IO_STATUS_BLOCK iosb;
-    RtlInitUnicodeString(&path, L"\\SystemRoot\\Temp\\umi-sensors.log");
+    RtlInitUnicodeString(&path, L"\\SystemRoot\\Temp\\qcSensors8250.log");
     InitializeObjectAttributes(&oa, &path, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
     ZwCreateFile(&g_LogHandle, FILE_GENERIC_WRITE | SYNCHRONIZE, &oa, &iosb, NULL, FILE_ATTRIBUTE_NORMAL,
                  FILE_SHARE_READ | FILE_SHARE_WRITE, FILE_OVERWRITE_IF,
@@ -99,7 +99,7 @@ void umi_log(const char *fmt, ...)
 u8 *umi_load_fw(const char *name, u32 *out_size)
 {
     WCHAR wpath[160];
-    const WCHAR *prefix = L"\\SystemRoot\\System32\\drivers\\umi-sensors\\";
+    const WCHAR *prefix = L"\\SystemRoot\\System32\\drivers\\qcSensors8250\\";
     u32 idx = 0;
     while (prefix[idx]) {
         wpath[idx] = prefix[idx];
@@ -157,7 +157,7 @@ static VOID SensorWorkerThread(PVOID Context)
 {
     UNREFERENCED_PARAMETER(Context);
 
-    /* Wait briefly so umi-audio ADSP boot finishes QMP/RPMh first */
+    /* Wait briefly so cs35l41 ADSP boot finishes QMP/RPMh first */
     umi_sleep_ms(1500);
 
     umi_sns_init();
@@ -190,7 +190,7 @@ static NTSTATUS EvtDevicePrepareHardware(WDFDEVICE Device, WDFCMRESLIST Raw, WDF
 
     umi_log_init();
     umi_log(
-        "=== umi-sensors.sys v1.2.0.2 PrepareHardware (SLPI + FastRPC + QMI + 6-Sensor HUTRR39 + Mag & Compass) ===\n");
+        "=== qcSensors8250.sys v1.2.0.2 PrepareHardware (SLPI + FastRPC + QMI + 6-Sensor HUTRR39 + Mag & Compass) ===\n");
 
     umi_hid_init(Device);
     umi_board_start(Device, Translated);

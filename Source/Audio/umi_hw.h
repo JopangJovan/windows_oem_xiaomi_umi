@@ -18,7 +18,7 @@ typedef signed long long s64;
 #define UMI_BIT(n) (1u << (n))
 #define UMI_TAG    'AImU'
 
-/* Logging to \SystemRoot\Temp\umi-audio.log + DbgPrintEx */
+/* Logging to \SystemRoot\Temp\cs35l41.log + DbgPrintEx */
 void umi_log_init(void);
 void umi_log_close(void);
 void umi_log(const char *fmt, ...);
@@ -69,7 +69,7 @@ static __inline void umi_unmap_io(void *va, SIZE_T size)
         MmUnmapIoSpace(va, size);
 }
 
-/* File loader from \SystemRoot\System32\drivers\umi-audio\<name> */
+/* File loader from \SystemRoot\System32\drivers\cs35l41\<name> */
 u8 *umi_load_fw(const char *name, u32 *out_size);
 void umi_free_fw(u8 *buf);
 

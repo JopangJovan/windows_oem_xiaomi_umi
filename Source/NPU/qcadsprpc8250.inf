@@ -6,8 +6,8 @@ Signature   = "$WINDOWS NT$"
 Class       = System
 ClassGuid   = {4D36E97D-E325-11CE-BFC1-08002BE10318}
 Provider    = %MfgName%
-DriverVer   = 12/31/2026,1.0.0.6
-CatalogFile = qcadsprpc.cat
+DriverVer   = 12/31/2026,1.0.0.7
+CatalogFile = qcadsprpc8250.cat
 PnpLockdown = 1
 
 [DestinationDirs]
@@ -18,7 +18,7 @@ DefaultDestDir = 13
 1 = %DiskName%,,,""
 
 [SourceDisksFiles]
-qcadsprpc.sys = 1
+qcadsprpc8250.sys = 1
 ;@SourceDisksFiles
 
 [Manufacturer]
@@ -32,7 +32,7 @@ CopyFiles = Npu_CopyFiles
 ;@CopyFiles
 
 [Npu_CopyFiles]
-qcadsprpc.sys
+qcadsprpc8250.sys
 
 [Npu.NT.HW]
 AddReg = Npu_Security
@@ -42,17 +42,17 @@ AddReg = Npu_Security
 HKR,,Security,,"D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;BU)"
 
 [Npu.NT.Services]
-AddService = qcadsprpc,0x00000002,Npu_Service
+AddService = qcadsprpc8250,0x00000002,Npu_Service
 
 [Npu_Service]
 DisplayName   = %Npu.SvcDesc%
 ServiceType   = 1
 StartType     = 3
 ErrorControl  = 1
-ServiceBinary = %13%\qcadsprpc.sys
+ServiceBinary = %13%\qcadsprpc8250.sys
 
 [Npu.NT.Wdf]
-KmdfService = qcadsprpc,Npu_Wdf
+KmdfService = qcadsprpc8250,Npu_Wdf
 
 [Npu_Wdf]
 KmdfLibraryVersion = 1.31
@@ -60,5 +60,5 @@ KmdfLibraryVersion = 1.31
 [Strings]
 MfgName        = "Xiaomi Mi 10 Windows Project"
 DiskName       = "Xiaomi Mi 10 NPU Driver Disk"
-Npu.DeviceDesc = "Hexagon 698 Compute DSP (NPU)"
-Npu.SvcDesc    = "Compute DSP call driver"
+Npu.DeviceDesc = "Qualcomm(R) Hexagon(TM) 698 FastRPC Device"
+Npu.SvcDesc    = "Qualcomm(R) Hexagon(TM) 698 FastRPC Device"

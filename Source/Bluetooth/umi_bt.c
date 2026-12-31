@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: BSD-2-Clause-Patent */
 /*
- * Xiaomi Mi 10 (umi) QCA6390 Bluetooth UART HCI Bus Driver (umi-bt.sys)
+ * Xiaomi Mi 10 (umi) QCA6390 Bluetooth UART HCI Bus Driver (qcbtfmuart8250.sys)
  *
  * Drives SM8250 QUP0 SE6 (GENI UART6 @ 0x00998000, GIC SPI 607) + TLMM NORTH
  * GPIOs 16..19 (UART6) & GPIO 21 (BT_EN), downloads QCA6390 firmware
@@ -129,7 +129,7 @@ typedef unsigned long long u64;
 #define QCA_SKIP_EVT_CC     2
 #define QCA_SKIP_EVT_VSE_CC 3
 
-/* ---- Simple File Logger (\SystemRoot\Temp\umi-bt.log) ---- */
+/* ---- Simple File Logger (\SystemRoot\Temp\qcbtfmuart8250.log) ---- */
 static HANDLE g_LogHandle = NULL;
 
 static void bt_log_init(void)
@@ -137,7 +137,7 @@ static void bt_log_init(void)
     UNICODE_STRING path;
     OBJECT_ATTRIBUTES oa;
     IO_STATUS_BLOCK iosb;
-    RtlInitUnicodeString(&path, L"\\SystemRoot\\Temp\\umi-bt.log");
+    RtlInitUnicodeString(&path, L"\\SystemRoot\\Temp\\qcbtfmuart8250.log");
     InitializeObjectAttributes(&oa, &path, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
     ZwCreateFile(&g_LogHandle, FILE_GENERIC_WRITE | SYNCHRONIZE, &oa, &iosb, NULL, FILE_ATTRIBUTE_NORMAL,
                  FILE_SHARE_READ | FILE_SHARE_WRITE, FILE_OVERWRITE_IF,
@@ -209,7 +209,7 @@ static void bt_log(const char *fmt, ...)
     buf[len++] = '\n';
     buf[len] = '\0';
 
-    DbgPrintEx(DPFLTR_IHVDRIVER_ID, DPFLTR_INFO_LEVEL, "umi-bt: %s", buf);
+    DbgPrintEx(DPFLTR_IHVDRIVER_ID, DPFLTR_INFO_LEVEL, "qcbtfmuart8250: %s", buf);
     if (g_LogHandle && KeGetCurrentIrql() == PASSIVE_LEVEL) {
         IO_STATUS_BLOCK iosb;
         ZwWriteFile(g_LogHandle, NULL, NULL, NULL, &iosb, buf, (ULONG)len, NULL, NULL);
@@ -843,7 +843,7 @@ static BOOLEAN umi_bt_hw_and_qca_init(PFDO_CONTEXT fdo)
 
     /* 6. Load & download htbtfw20.tlv */
     u32 fw_size = 0;
-    u8 *fw_buf = load_fw_file(L"\\SystemRoot\\System32\\drivers\\umi-bt\\htbtfw20.tlv", &fw_size);
+    u8 *fw_buf = load_fw_file(L"\\SystemRoot\\System32\\drivers\\qcbtfmuart8250\\htbtfw20.tlv", &fw_size);
     if (!fw_buf) {
         bt_log("ERROR: Failed to load htbtfw20.tlv");
         return FALSE;
@@ -857,7 +857,7 @@ static BOOLEAN umi_bt_hw_and_qca_init(PFDO_CONTEXT fdo)
 
     /* 7. Load, patch & download htnv20.bin */
     u32 nvm_size = 0;
-    u8 *nvm_buf = load_fw_file(L"\\SystemRoot\\System32\\drivers\\umi-bt\\htnv20.bin", &nvm_size);
+    u8 *nvm_buf = load_fw_file(L"\\SystemRoot\\System32\\drivers\\qcbtfmuart8250\\htnv20.bin", &nvm_size);
     if (!nvm_buf) {
         bt_log("ERROR: Failed to load htnv20.bin");
         return FALSE;
@@ -1478,7 +1478,7 @@ static NTSTATUS EvtDevicePrepareHardware(WDFDEVICE Device, WDFCMRESLIST Resource
     PHYSICAL_ADDRESS pa;
 
     bt_log_init();
-    bt_log("=== umi-bt.sys v1.0.0.7 PrepareHardware ===");
+    bt_log("=== qcbtfmuart8250.sys v1.0.0.7 PrepareHardware ===");
 
     pa.QuadPart = (LONGLONG)GCC_PHYS_BASE;
     fdo->Gcc = (volatile u8 *)MmMapIoSpace(pa, GCC_SIZE, MmNonCached);

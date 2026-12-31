@@ -1,0 +1,62 @@
+; Xiaomi Mi 10 (umi) QCA6390 Bluetooth UART HCI Bus Driver (qcbtfmuart8250.sys)
+; Enumerates MS_BTHX_BTHMINI PDO for Windows inbox BthMini/BthPort Bluetooth stack.
+
+[Version]
+Signature   = "$WINDOWS NT$"
+Class       = System
+ClassGuid   = {4D36E97D-E325-11CE-BFC1-08002BE10318}
+Provider    = %MfgName%
+DriverVer   = 12/31/2026,1.0.0.8
+CatalogFile = qcbtfmuart8250.cat
+PnpLockdown = 1
+
+[DestinationDirs]
+DefaultDestDir = 12
+qcbtfmuart8250_FwFiles  = 12,qcbtfmuart8250
+
+[SourceDisksNames]
+1 = %DiskName%,,,""
+
+[SourceDisksFiles]
+qcbtfmuart8250.sys   = 1
+htbtfw20.tlv = 1
+htnv20.bin   = 1
+
+[Manufacturer]
+%MfgName% = qcbtfmuart8250_Models,NTARM64
+
+[qcbtfmuart8250_Models.NTARM64]
+%qcbtfmuart8250.DeviceDesc% = qcbtfmuart8250_Install, ACPI\UMI0007
+
+[qcbtfmuart8250_Install.NT]
+CopyFiles = qcbtfmuart8250_CopyFiles, qcbtfmuart8250_FwFiles
+
+[qcbtfmuart8250_CopyFiles]
+qcbtfmuart8250.sys
+
+[qcbtfmuart8250_FwFiles]
+htbtfw20.tlv
+htnv20.bin
+
+[qcbtfmuart8250_Install.NT.HW]
+AddReg = qcbtfmuart8250_HW_AddReg
+
+[qcbtfmuart8250_HW_AddReg]
+HKR,,DeviceCharacteristics,0x10001,0x0100
+HKR,,Security,,"D:P(A;;GA;;;BA)(A;;GA;;;SY)(A;;GA;;;LS)"
+
+[qcbtfmuart8250_Install.NT.Services]
+AddService = qcbtfmuart8250, 0x00000002, qcbtfmuart8250_Service_Inst
+
+[qcbtfmuart8250_Service_Inst]
+DisplayName    = %qcbtfmuart8250.SvcDesc%
+ServiceType    = 1
+StartType      = 3
+ErrorControl   = 1
+ServiceBinary  = %12%\qcbtfmuart8250.sys
+
+[Strings]
+MfgName          = "Xiaomi Mi 10 Windows Project"
+DiskName         = "Qualcomm Bluetooth Driver Disk"
+qcbtfmuart8250.DeviceDesc = "Qualcomm(R) Bluetooth UART Transport Device"
+qcbtfmuart8250.SvcDesc    = "Qualcomm(R) Bluetooth UART Transport Device"

@@ -3,8 +3,8 @@ Signature="$WINDOWS NT$"
 Class=System
 ClassGuid={4d36e97d-e325-11ce-bfc1-08002be10318}
 Provider=%Provider%
-DriverVer=12/26/2026,1.0.0.6
-CatalogFile=umi-buttons.cat
+DriverVer=12/31/2026,1.0.0.7
+CatalogFile=qcbuttons8250.cat
 PnpLockdown=1
 [Manufacturer]
 %Provider%=Models,NTARM64
@@ -15,28 +15,28 @@ Files=13
 [SourceDisksNames]
 1=%Disk%
 [SourceDisksFiles]
-umi-buttons.sys=1
+qcbuttons8250.sys=1
 [Install.NT]
 CopyFiles=Files
 [Files]
-umi-buttons.sys
+qcbuttons8250.sys
 [Install.NT.HW]
 AddReg=Filter
 [Filter]
 HKR,,LowerFilters,0x00010008,"vhf"
 [Install.NT.Services]
-AddService=UmiButtons,0x2,Service
+AddService=qcbuttons8250,0x2,Service
 [Service]
 DisplayName=%Device%
 ServiceType=1
 StartType=3
 ErrorControl=1
-ServiceBinary=%13%\umi-buttons.sys
+ServiceBinary=%13%\qcbuttons8250.sys
 [Install.NT.Wdf]
-KmdfService=UmiButtons,Wdf
+KmdfService=qcbuttons8250,Wdf
 [Wdf]
 KmdfLibraryVersion=1.31
 [Strings]
 Provider="UMI development"
-Device="UMI power and volume buttons (experimental)"
-Disk="UMI buttons package"
+Device="GPIO Buttons Device"
+Disk="GPIO Buttons Driver Disk"

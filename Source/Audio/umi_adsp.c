@@ -513,7 +513,7 @@ static BOOLEAN rpmh_rails(u32 level)
             return FALSE;
         vals[r] = (u32)pos;
     }
-    /* umi-audio and umi-sensors share this slot: wait until it is idle with no commands enabled. */
+    /* cs35l41 and qcSensors8250 share this slot: wait until it is idle with no commands enabled. */
     BOOLEAN vacant = FALSE;
     for (u32 i = 0; i < 2000 && !vacant; i++) {
         vacant =

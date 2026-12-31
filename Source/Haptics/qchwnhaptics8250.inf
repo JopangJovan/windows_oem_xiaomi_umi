@@ -3,8 +3,8 @@ Signature="$WINDOWS NT$"
 Class=System
 ClassGuid={4d36e97d-e325-11ce-bfc1-08002be10318}
 Provider=%Provider%
-DriverVer=12/27/2026,1.2.0.1
-CatalogFile=umi-haptics.cat
+DriverVer=12/31/2026,1.2.0.2
+CatalogFile=qchwnhaptics8250.cat
 PnpLockdown=1
 
 [Manufacturer]
@@ -15,21 +15,21 @@ PnpLockdown=1
 
 [DestinationDirs]
 Files=13
-Firmware0=12,"umi-haptics"
+;@DestinationDirs
 
 [SourceDisksNames]
 1=%Disk%
 
 [SourceDisksFiles]
-umi-haptics.sys=1
-"aw8697_haptic.bin"=1,fw
+qchwnhaptics8250.sys=1
+;@SourceDisksFiles
 
 [Install.NT]
 CopyFiles=Files
-CopyFiles=Firmware0
+;@CopyFiles
 
 [Files]
-umi-haptics.sys
+qchwnhaptics8250.sys
 
 [Install.NT.HW]
 AddReg=Filter
@@ -38,25 +38,22 @@ AddReg=Filter
 HKR,,LowerFilters,0x00010008,"vhf"
 
 [Install.NT.Services]
-AddService=UmiHaptics,0x2,Service
+AddService=qchwnhaptics8250,0x2,Service
 
 [Service]
 DisplayName=%Device%
 ServiceType=1
 StartType=3
 ErrorControl=1
-ServiceBinary=%13%\umi-haptics.sys
+ServiceBinary=%13%\qchwnhaptics8250.sys
 
 [Install.NT.Wdf]
-KmdfService=UmiHaptics,Wdf
+KmdfService=qchwnhaptics8250,Wdf
 
 [Wdf]
 KmdfLibraryVersion=1.31
 
 [Strings]
 Provider="UMI development"
-Device="Xiaomi Mi 10 Vibration Motor (AW8697)"
-Disk="UMI Haptics Package"
-
-[Firmware0]
-"aw8697_haptic.bin"
+Device="AW8697 Haptics Device"
+Disk="Qualcomm Haptics Driver Disk"

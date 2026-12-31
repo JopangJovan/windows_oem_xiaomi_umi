@@ -19,7 +19,7 @@ extern "C" void umi_log_init(void)
 {
     KeInitializeMutex(&g_log_lock, 0);
     UNICODE_STRING path;
-    RtlInitUnicodeString(&path, L"\\SystemRoot\\Temp\\umi-audio.log");
+    RtlInitUnicodeString(&path, L"\\SystemRoot\\Temp\\cs35l41.log");
     OBJECT_ATTRIBUTES oa;
     InitializeObjectAttributes(&oa, &path, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
     HANDLE fh = NULL;
@@ -53,7 +53,7 @@ extern "C" void umi_log(const char *fmt, ...)
             len++;
         KeWaitForSingleObject(&g_log_lock, Executive, KernelMode, FALSE, NULL);
         UNICODE_STRING path;
-        RtlInitUnicodeString(&path, L"\\SystemRoot\\Temp\\umi-audio.log");
+        RtlInitUnicodeString(&path, L"\\SystemRoot\\Temp\\cs35l41.log");
         OBJECT_ATTRIBUTES oa;
         InitializeObjectAttributes(&oa, &path, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
         HANDLE fh = NULL;
@@ -73,7 +73,7 @@ extern "C" u8 *umi_load_fw(const char *name, u32 *out_size)
     if (out_size)
         *out_size = 0;
     WCHAR wpath[160];
-    static const WCHAR prefix[] = L"\\SystemRoot\\System32\\drivers\\umi-audio\\";
+    static const WCHAR prefix[] = L"\\SystemRoot\\System32\\drivers\\cs35l41\\";
     SIZE_T p = 0;
     while (prefix[p]) {
         wpath[p] = prefix[p];

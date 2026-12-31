@@ -3,8 +3,8 @@ Signature="$WINDOWS NT$"
 Class=Battery
 ClassGuid={72631e54-78a4-11d0-bcf7-00aa00b7b32a}
 Provider=%Provider%
-DriverVer=12/31/2026,1.2.0.8
-CatalogFile=umi-battery.cat
+DriverVer=12/31/2026,1.2.0.7
+CatalogFile=qcbattmngr8250.cat
 PnpLockdown=1
 
 [Manufacturer]
@@ -20,31 +20,31 @@ Files=13
 1=%Disk%
 
 [SourceDisksFiles]
-umi-battery.sys=1
+qcbattmngr8250.sys=1
 
 [Install.NT]
 CopyFiles=Files
 
 [Files]
-umi-battery.sys
+qcbattmngr8250.sys
 
 [Install.NT.Services]
-AddService=UmiBattery,0x2,Service
+AddService=qcbattmngr8250,0x2,Service
 
 [Service]
 DisplayName=%Device%
 ServiceType=1
 StartType=3
 ErrorControl=1
-ServiceBinary=%13%\umi-battery.sys
+ServiceBinary=%13%\qcbattmngr8250.sys
 
 [Install.NT.Wdf]
-KmdfService=UmiBattery,Wdf
+KmdfService=qcbattmngr8250,Wdf
 
 [Wdf]
 KmdfLibraryVersion=1.31
 
 [Strings]
 Provider="UMI development"
-Device="Xiaomi Mi 10 Battery (PM8150B)"
-Disk="UMI Battery Driver Package"
+Device="Qualcomm(R) Power Management Battery Manager Device"
+Disk="Qualcomm Battery Manager Driver Disk"

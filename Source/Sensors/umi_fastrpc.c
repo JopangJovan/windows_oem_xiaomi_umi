@@ -195,9 +195,9 @@ static BOOLEAN str_starts_with(const char *s, const char *pfx)
     return TRUE;
 }
 
-#define SENSOR_FILES L"\\SystemRoot\\System32\\drivers\\umi-sensors\\persist_sensors\\"
+#define SENSOR_FILES L"\\SystemRoot\\System32\\drivers\\qcSensors8250\\persist_sensors\\"
 
-/* Map SLPI UNIX path to Windows NT path under \SystemRoot\System32\drivers\umi-sensors\persist_sensors\ */
+/* Map SLPI UNIX path to Windows NT path under \SystemRoot\System32\drivers\qcSensors8250\persist_sensors\ */
 static void map_dsp_path(const char *unix_path, WCHAR *wout, u32 wcap)
 {
     const char *rel = unix_path;

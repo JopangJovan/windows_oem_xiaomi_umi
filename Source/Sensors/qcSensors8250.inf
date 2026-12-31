@@ -1,12 +1,12 @@
-; Xiaomi Mi 10 (umi) SLPI / SSC Sensors Driver (umi-sensors.sys)
+; Xiaomi Mi 10 (umi) SLPI / SSC Sensors Driver (qcSensors8250.sys)
 
 [Version]
 Signature   = "$WINDOWS NT$"
 Class       = System
 ClassGuid   = {4D36E97D-E325-11CE-BFC1-08002BE10318}
 Provider    = %MfgName%
-DriverVer   = 12/29/2026,1.2.0.2
-CatalogFile = umi-sensors.cat
+DriverVer   = 12/31/2026,1.2.0.3
+CatalogFile = qcSensors8250.cat
 PnpLockdown = 1
 
 [DestinationDirs]
@@ -17,7 +17,7 @@ DefaultDestDir = 12
 1 = %DiskName%,,,""
 
 [SourceDisksFiles]
-umi-sensors.sys = 1
+qcSensors8250.sys = 1
 ;@SourceDisksFiles
 
 [Manufacturer]
@@ -31,7 +31,7 @@ CopyFiles = UmiSns_CopyFiles
 ;@CopyFiles
 
 [UmiSns_CopyFiles]
-umi-sensors.sys
+qcSensors8250.sys
 
 [UmiSns_Install.NT.HW]
 AddReg = UmiSns_VhfFilter
@@ -40,17 +40,17 @@ AddReg = UmiSns_VhfFilter
 HKR,,LowerFilters,0x00010008,"vhf"
 
 [UmiSns_Install.NT.Services]
-AddService = UmiSensors, 0x00000002, UmiSns_Service_Inst
+AddService = qcSensors8250, 0x00000002, UmiSns_Service_Inst
 
 [UmiSns_Service_Inst]
 DisplayName    = %UmiSns.SvcDesc%
 ServiceType    = 1
 StartType      = 3
 ErrorControl   = 1
-ServiceBinary  = %12%\umi-sensors.sys
+ServiceBinary  = %12%\qcSensors8250.sys
 
 [Strings]
 MfgName           = "Xiaomi Mi 10 Windows Project"
-DiskName          = "Xiaomi Mi 10 Sensors Driver Disk"
-UmiSns.DeviceDesc = "Xiaomi Mi 10 SLPI Sensor Hub (Stage 1)"
-UmiSns.SvcDesc    = "Xiaomi Mi 10 SLPI Sensor Hub Driver"
+DiskName          = "Qualcomm Sensor Driver Disk"
+UmiSns.DeviceDesc = "Qualcomm(R) All-Ways Aware(TM) Sensor Platform Device"
+UmiSns.SvcDesc    = "Qualcomm(R) All-Ways Aware(TM) Sensor Platform Device"

@@ -205,7 +205,7 @@ static void BattLogInit(void)
 {
     KeInitializeMutex(&g_log_lock, 0);
     UNICODE_STRING path;
-    RtlInitUnicodeString(&path, L"\\SystemRoot\\Temp\\umi-battery.log");
+    RtlInitUnicodeString(&path, L"\\SystemRoot\\Temp\\qcbattmngr8250.log");
     OBJECT_ATTRIBUTES oa;
     InitializeObjectAttributes(&oa, &path, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
     HANDLE fh = NULL;
@@ -234,7 +234,7 @@ static void BattLog(const char *fmt, ...)
             len++;
         KeWaitForSingleObject(&g_log_lock, Executive, KernelMode, FALSE, NULL);
         UNICODE_STRING path;
-        RtlInitUnicodeString(&path, L"\\SystemRoot\\Temp\\umi-battery.log");
+        RtlInitUnicodeString(&path, L"\\SystemRoot\\Temp\\qcbattmngr8250.log");
         OBJECT_ATTRIBUTES oa;
         InitializeObjectAttributes(&oa, &path, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
         HANDLE fh = NULL;
@@ -1491,7 +1491,7 @@ NTSTATUS BattD0Entry(_In_ WDFDEVICE Device, _In_ WDF_POWER_DEVICE_STATE Prev)
     UNREFERENCED_PARAMETER(Prev);
     PBATT_CTX c = GetBattCtx(Device);
     /* The system stays out of the deepest standby (the phone hard-resets there); the display still turns off. Was in
-     * umi-buttons. */
+     * qcbuttons8250. */
     if (!c->SystemRequired)
         c->SystemRequired = PoRegisterSystemState(NULL, ES_SYSTEM_REQUIRED | ES_CONTINUOUS);
     InterlockedExchange(&c->Running, 1);

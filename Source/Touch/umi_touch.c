@@ -2,7 +2,7 @@
  * Xiaomi Mi 10 (umi) touchscreen: ST FTS521 (KMDF 1.31 + VHF)
  *   I2C address 0x49, interrupt (level, active low), reset and AVDD pins: all from the ACPI _CRS of ACPI\UMI0003, used
  * through Windows' own controllers (qci2c, qcgpio). No register access in this driver. Log:
- * C:\Windows\Temp\umi-touch.log
+ * C:\Windows\Temp\fts521.log
  */
 #include <ntddk.h>
 #include <wdf.h>
@@ -128,7 +128,7 @@ static void TouchLog(const char *fmt, ...)
         return;
 
     UNICODE_STRING path;
-    RtlInitUnicodeString(&path, L"\\??\\C:\\Windows\\Temp\\umi-touch.log");
+    RtlInitUnicodeString(&path, L"\\??\\C:\\Windows\\Temp\\fts521.log");
     OBJECT_ATTRIBUTES oa;
     InitializeObjectAttributes(&oa, &path, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
     HANDLE h = NULL;
@@ -461,7 +461,7 @@ static NTSTATUS EvtPrepareHardware(WDFDEVICE dev, WDFCMRESLIST raw, WDFCMRESLIST
         avd = c->Spb.PinN > PIN_AVDD ? SpbOpenOne(dev, c->Spb.PinId[PIN_AVDD], GENERIC_WRITE, &c->Spb.Pin[PIN_AVDD])
                                      : STATUS_NOT_FOUND;
     }
-    TouchLog("=== umi-touch 1.0 (qci2c, qcgpio) i2c=%08x reset=%08x avdd=%08x ===\n", i2c, rst, avd);
+    TouchLog("=== fts521 1.0 (qci2c, qcgpio) i2c=%08x reset=%08x avdd=%08x ===\n", i2c, rst, avd);
     if (!NT_SUCCESS(i2c))
         return i2c;
 

@@ -2,7 +2,7 @@
 /* Xiaomi Mi 10 ultrasonic proximity (Elliptic Labs module inside the sound DSP firmware).
  * The DSP plays an inaudible tone on the earpiece (AFE 0xB032, 96 kHz) and listens on the microphone (AFE 0xB039, 96
  * kHz). It only runs while the sensor driver asks for it. Both drivers meet at the callback object
- * \Callback\UmiProximity: argument 1 = 1 start, 2 stop (from umi-sensors), 3 distance (from here, argument 2 = 0.1 mm
+ * \Callback\UmiProximity: argument 1 = 1 start, 2 stop (from qcSensors8250), 3 distance (from here, argument 2 = 0.1 mm
  * units, 500 = nothing near). Register values: recorded from Android on this phone (regmap trace); port layout: Xiaomi
  * kernel. Included by umi_mic.c. */
 
@@ -552,7 +552,7 @@ void umi_ultra_exit(void)
 }
 
 #ifdef UMI_ULTRA_TEST
-/* Test only: commands from C:\umi-haptics\ultra.txt, run once each time the number in its first line changes */
+/* Test only: commands from C:\qchwnhaptics8250\ultra.txt, run once each time the number in its first line changes */
 static u32 num(const char **s)
 {
     const char *p = *s;
@@ -591,7 +591,7 @@ static void ultra_test_poll(void)
         OBJECT_ATTRIBUTES oa;
         HANDLE fh;
         IO_STATUS_BLOCK io;
-        RtlInitUnicodeString(&path, L"\\??\\C:\\umi-haptics\\ultra.txt");
+        RtlInitUnicodeString(&path, L"\\??\\C:\\qchwnhaptics8250\\ultra.txt");
         InitializeObjectAttributes(&oa, &path, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
         if (!NT_SUCCESS(ZwCreateFile(&fh, GENERIC_READ | SYNCHRONIZE, &oa, &io, NULL, 0,
                                      FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, FILE_OPEN,

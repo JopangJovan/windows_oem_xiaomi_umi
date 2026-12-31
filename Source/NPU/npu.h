@@ -25,7 +25,7 @@ typedef struct {
 } NPU_CALL;
 
 #ifdef _KERNEL_MODE
-#define NPU_FOLDER L"\\SystemRoot\\System32\\drivers\\qcadsprpc\\"
+#define NPU_FOLDER L"\\SystemRoot\\System32\\drivers\\qcadsprpc8250\\"
 void cdsp_rpc_rx(const unsigned char *, unsigned);
 void cdsp_rpc_poll(void);
 BOOLEAN cdsp_rpc_memory(void), cdsp_rpc_start(void);

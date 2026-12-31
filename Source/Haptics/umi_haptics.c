@@ -9,7 +9,7 @@
  *   - VHF HID Top-Level Collection 1: Usage Page 0x0E Simple Haptics Controller
  *   - Windows Hardware Notification vibrator (HwNClx): Windows.Devices.Haptics.VibrationDevice, same interface as
  * Qualcomm qchwnhaptics
- *   - Symbolic link \\.\UmiHaptics with IOCTL_UMI_HAPTICS_BUZZ & IOCTL_UMI_HAPTICS_INFO
+ *   - Symbolic link \\.\qchwnhaptics8250 with IOCTL_UMI_HAPTICS_BUZZ & IOCTL_UMI_HAPTICS_INFO
  */
 
 #include <ntddk.h>
@@ -69,7 +69,7 @@
 #define AW8697_REG_DRV_LVL    0x7Bu
 #define AW8697_REG_DRV_LVL_OV 0x7Cu
 
-/* IOCTLs on \\.\UmiHaptics */
+/* IOCTLs on \\.\qchwnhaptics8250 */
 #define IOCTL_UMI_HAPTICS_BUZZ CTL_CODE(FILE_DEVICE_UNKNOWN, 0x800, METHOD_BUFFERED, FILE_ANY_ACCESS)
 #define IOCTL_UMI_HAPTICS_INFO CTL_CODE(FILE_DEVICE_UNKNOWN, 0x801, METHOD_BUFFERED, FILE_ANY_ACCESS)
 
@@ -140,7 +140,7 @@ static void HapLogInit(void)
     UNICODE_STRING path;
     OBJECT_ATTRIBUTES oa;
     IO_STATUS_BLOCK iosb;
-    RtlInitUnicodeString(&path, L"\\SystemRoot\\Temp\\umi-haptics.log");
+    RtlInitUnicodeString(&path, L"\\SystemRoot\\Temp\\qchwnhaptics8250.log");
     InitializeObjectAttributes(&oa, &path, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
     ZwCreateFile(&g_LogHandle, FILE_GENERIC_WRITE | SYNCHRONIZE, &oa, &iosb, NULL, FILE_ATTRIBUTE_NORMAL,
                  FILE_SHARE_READ | FILE_SHARE_WRITE, FILE_OVERWRITE_IF,
@@ -356,7 +356,7 @@ static UCHAR *Aw8697ReadBinFile(ULONG *outSz)
     FILE_STANDARD_INFORMATION fsi;
     *outSz = 0;
 
-    RtlInitUnicodeString(&path, L"\\SystemRoot\\System32\\drivers\\umi-haptics\\aw8697_haptic.bin");
+    RtlInitUnicodeString(&path, L"\\SystemRoot\\System32\\drivers\\qchwnhaptics8250\\aw8697_haptic.bin");
     InitializeObjectAttributes(&oa, &path, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
     if (!NT_SUCCESS(ZwCreateFile(&h, FILE_GENERIC_READ | SYNCHRONIZE, &oa, &iosb, NULL, FILE_ATTRIBUTE_NORMAL,
                                  FILE_SHARE_READ, FILE_OPEN, FILE_SYNCHRONOUS_IO_NONALERT, NULL, 0))) {
@@ -971,14 +971,14 @@ static NTSTATUS HWN_EXPORT HwnGetState(PVOID Context, PVOID Out, ULONG OutLength
     return STATUS_SUCCESS;
 }
 
-/* \\.\UmiHaptics (used by the touch driver) has its own control device: the class extension owns the queue of the
+/* \\.\qchwnhaptics8250 (used by the touch driver) has its own control device: the class extension owns the queue of the
  * vibrator device. */
 static WDFDEVICE g_Control = NULL;
 
 static void CreateControlDevice(WDFDRIVER Driver)
 {
-    DECLARE_CONST_UNICODE_STRING(name, L"\\Device\\UmiHapticsCtl");
-    DECLARE_CONST_UNICODE_STRING(link, L"\\DosDevices\\UmiHaptics");
+    DECLARE_CONST_UNICODE_STRING(name, L"\\Device\\qchwnhaptics8250Ctl");
+    DECLARE_CONST_UNICODE_STRING(link, L"\\DosDevices\\qchwnhaptics8250");
     DECLARE_CONST_UNICODE_STRING(sddl, L"D:P(A;;GA;;;SY)(A;;GA;;;BA)");
     if (g_Control)
         return;
@@ -1057,7 +1057,7 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT DriverObject, PUNICODE_STRING RegistryPath)
     KeInitializeSpinLock(&g_HwnLock);
     KeInitializeEvent(&g_WakeEvent, SynchronizationEvent, FALSE);
     HapLogInit();
-    HapLog("umi-haptics: DriverEntry\n");
+    HapLog("qchwnhaptics8250: DriverEntry\n");
 
     WDF_DRIVER_CONFIG cfg;
     WDFDRIVER driver;
