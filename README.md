@@ -7,7 +7,7 @@ These driver files are not perfect, typos may exist, feel free to file an issue 
 
 ## Hardware Support
 
-Everything in `Drivers/` is the exact set that runs on the phone (2026-12-29).
+Everything in `Drivers/` is the exact set that runs on the phone (2026-12-31).
 
 | Feature                | Notes | Status |
 |:-----------------------|:------|:------:|
@@ -118,6 +118,12 @@ The GPU driver (`Drivers/GPU`) is Qualcomm's Adreno 690 driver, patched for the 
 | `Infrared` | `irspi`: infrared transmitter on the SPI bus, with the interface of Microsoft's `irclass_ioctl.h` | **Our own driver**, the counterpart of Android's `ir-spi` |
 | `Flash` | `qccamflash8250`: the rear light as a Windows lamp, for every program that uses `Windows.Devices.Lights.Lamp` | **Our own driver**, not made or supported by Qualcomm |
 
+### Camera (`Drivers/Camera`)
+
+| Folder | What it is | Changed? |
+|---|---|---|
+| `Camera` | `qccamavs8250`: main, ultrawide and front camera, with picture processing on the CPU | **Our own driver**, not made or supported by Qualcomm |
+
 ### NPU (`Drivers/NPU`)
 
 | Folder | What it is | Changed? |
@@ -146,6 +152,8 @@ These are test-signed files. Patched files are not official Qualcomm drivers. Wh
 
 ## Known limits
 
+- Camera: the picture is processed on the CPU, at 30 fps. The Windows Camera app records without the hardware encoder, so recordings can lag. No 60 fps, no full-resolution photos.
+- Charging in Windows is not reliable yet. The charging protections in `Source/Battery` (they follow Android's temperature and voltage limits) have not run on a phone and are not in the package in `Drivers/Battery`. Do not use a swollen or damaged battery.
 - The camera light is a steady light only (at most 150 mA per LED), there is no flash for photos. NFC reads tags and cards; payments and card emulation are off.
 - The GPU speed and voltage follow the load (305 to 587 MHz), but the GPU never switches off completely when idle.
 - Calls: the SIM must be in slot 1. Windows recordings use the top microphone; the bottom one is used for calls on the earpiece.
@@ -162,7 +170,7 @@ These are test-signed files. Patched files are not official Qualcomm drivers. Wh
 |---|---|
 | `Source/QualcommGPU` | GPU patches (list, patcher script), our display and power code, test programs |
 | `Source/SoC` | Patch and build scripts of the Qualcomm SoC drivers |
-| `Source/Audio`, `Battery`, `Bluetooth`, `Flash`, `Haptics`, `Infrared`, `Modem`, `NFC`, `Sensors`, `Touch` | Our own drivers |
+| `Source/Audio`, `Battery`, `Bluetooth`, `Camera`, `Flash`, `Haptics`, `Infrared`, `Modem`, `NFC`, `Sensors`, `Touch` | Our own drivers |
 | `Source/CallWindow` | Our own app (not a driver): the call window with accept, mute, loudspeaker, keypad, hold and end call. Built on the phone with `build.cmd` |
 | `Source/Flashlight` | Our own app: flashlight with brightness. Built on the phone with `build.cmd` |
 | `Source/Remote` | Our own app: remote control for the infrared transmitter. Built on the phone with `build.cmd`; `pack.py` makes the list of remotes, `pack_ac.py` the air conditioners, `not-cc0.txt` names the files left out here |
