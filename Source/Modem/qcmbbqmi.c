@@ -839,7 +839,8 @@ static MSG PacketInfo(ULONG head)
     ULONG up = 0, down = 0;
     MSG m = Info(head, 32); /* the last field, frequency range, is for 5G only */
     Set(&m, 4, G.Attached ? 2 : 4);
-    Set(&m, 8, G.Class);
+    /* MBIMEx 2.0: the class in use is one value; with LTE and 5G both set Windows shows LTE */
+    Set(&m, 8, G.Class & CLASS_5G_NSA ? CLASS_5G_NSA : G.Class);
     if (G.Attached) {
         up = G.Class & 0xE0 ? 150000000 : G.Class & 0x18 ? 5760000 : 384000;
         down = G.Class & 0xE0 ? 1200000000 : G.Class & 0x18 ? 42000000 : 384000;
