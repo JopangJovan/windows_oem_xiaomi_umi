@@ -106,6 +106,8 @@ enum { SMS_CONFIG = 1, SMS_READ, SMS_SEND, SMS_DELETE, SMS_STORE };
 /* ---- QMI ---- */
 #define Q_WDS 1
 #define Q_DMS 2
+#define CLASS_5G_NSA 0x40u /* LTE with 5G added */
+#define CLASS_5G_SA  0x80u /* 5G alone */
 #define Q_NAS 3
 #define Q_WMS 5
 #define Q_UIM 11
@@ -828,7 +830,7 @@ static MSG RegisterInfo(ULONG head)
         Text(&m, 0, 28, G.Net);
     }
     Set(&m, 44, 2);    /* the modem attaches by itself */
-    Set(&m, 48, 0x3F); /* preferred classes */
+    Set(&m, 48, 0xFF); /* preferred classes */
     return m;
 }
 
@@ -839,11 +841,12 @@ static MSG PacketInfo(ULONG head)
     Set(&m, 4, G.Attached ? 2 : 4);
     Set(&m, 8, G.Class);
     if (G.Attached) {
-        up = G.Class & 0x20 ? 150000000 : G.Class & 0x18 ? 5760000 : 384000;
-        down = G.Class & 0x20 ? 1200000000 : G.Class & 0x18 ? 42000000 : 384000;
+        up = G.Class & 0xE0 ? 150000000 : G.Class & 0x18 ? 5760000 : 384000;
+        down = G.Class & 0xE0 ? 1200000000 : G.Class & 0x18 ? 42000000 : 384000;
     }
     Set(&m, 12, up);
     Set(&m, 20, down);
+    Set(&m, 28, G.Class & (CLASS_5G_NSA | CLASS_5G_SA) ? 1 : 0); /* frequency range 1 (below 6 GHz) */
     return m;
 }
 
@@ -863,7 +866,7 @@ static MSG SignalInfo(ULONG head)
 
 static ULONG ClassOf(UCHAR radio)
 {
-    return radio == 4 ? 0x03 : radio == 5 ? 0x1C : radio == 8 || radio == 12 ? 0x20 : 0;
+    return radio == 4 ? 0x03 : radio == 5 ? 0x1C : radio == 8 ? 0x20 : radio == 12 ? CLASS_5G_SA : 0;
 }
 
 static void UpdateReg(void)
@@ -897,6 +900,15 @@ static void UpdateReg(void)
     }
     if (st != 3 && st != 4)
         at = 0;
+    /* LTE with a 5G link, or a cell that offers to add one and does not forbid it: phones show both as 5G. The link itself is
+     * only added while data flows. */
+    if (cl & 0x20 && !Ask(&G.Nas, 0x4D, NULL, 5000)) {
+        BOOLEAN offered = (v = AnsTlv(0x4E, 1, NULL)) != NULL && v[0] == 1;
+        if (offered && (v = AnsTlv(0x4F, 1, NULL)) != NULL && v[0] == 1)
+            offered = FALSE;
+        if (offered || cl & CLASS_5G_SA)
+            cl = (cl & ~CLASS_5G_SA) | CLASS_5G_NSA;
+    }
     if (st != G.RegState || cl != G.Class || mcc != G.Mcc || mnc != G.Mnc) {
         MSG m;
         Log("network state %u, class %x, attached %u", st, cl, at);
@@ -927,6 +939,7 @@ static void UpdateSignal(void)
     ULONG r;
     G.AskSignal = FALSE;
     G.NextSignal = NowMs() + 30000;
+    G.AskReg = TRUE;
     if (Ask(&G.Nas, 0x4F, NULL, 5000))
         return;
     G.Rsrp = 0;
@@ -1550,7 +1563,7 @@ static void CapsCmd(ULONG tid)
     Set(&m, 4, 1);     /* GSM family */
     Set(&m, 8, 1);     /* no voice over this interface */
     Set(&m, 12, 2);    /* removable SIM */
-    Set(&m, 16, 0x3F); /* GPRS .. LTE */
+    Set(&m, 16, 0xFF); /* GPRS .. LTE, 5G NSA and SA */
     Set(&m, 20, 3);    /* SMS send and receive */
     Set(&m, 24, 1);    /* manual network choice */
     Set(&m, 28, MAX_SES);

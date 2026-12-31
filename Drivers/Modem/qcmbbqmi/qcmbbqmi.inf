@@ -6,7 +6,7 @@ Class=Extension
 ClassGuid={e2f84ce7-8efa-411c-aa69-97454ca4cb57}
 ExtensionId={0B2C9B5D-5C0B-4C0E-9E43-3B7B5E0E6D21}
 Provider=%Provider%
-DriverVer=12/31/2026,1.0.0.4
+DriverVer=12/31/2026,1.0.0.5
 CatalogFile=qcmbbqmi.cat
 PnpLockdown=1
 

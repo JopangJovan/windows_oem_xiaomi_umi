@@ -77,7 +77,7 @@ Everything in `Drivers/` is the exact set that runs on the phone (2026-12-31).
 | 🖥️ 90 Hz AMOLED             |                                                  | ✅ |
 | 🎮 DirectX 12                |                                                  | ✅ |
 | 🌈 HDR                       |                                                  | ❌ |
-| 📡 5G                        |                                                  | ❌ |
+| 📡 5G                        | Windows shows 5G where the network offers it (non-standalone); data over the 5G link has not been measured | ⚠️ |
 | ⚡ USB-PD fast charging      | 9 V is agreed with the charger, but the battery does not charge | ⚠️ |
 | 🔋 Wireless charging         | Under 2 W so far, the battery still drains       | ⚠️ |
 | 🔄 Reverse wireless charging |                                                  | ❌ |

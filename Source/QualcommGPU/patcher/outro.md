@@ -3,7 +3,7 @@ Meaning of the new settings: use the extension file, memory layout for this phon
 
 ## Known limits of revision @@REV@@
 
-- Direct3D 11 is patched for ARM64, x64, 32-bit ARM and x86 programs (32-bit since revision 5621). Tested: 27 drawing features per type and an Aquarium-like scene, pictures identical to the ARM64 driver. 32-bit programs have no Direct3D 12: those files are still the Adreno 690 versions and are not offered to Windows.
+- Direct3D 11 is patched for ARM64, x64, 32-bit ARM and x86 programs (32-bit since revision 5621). Tested: 27 drawing features per type and an Aquarium-like scene, pictures identical to the ARM64 driver. 32-bit programs (x86 and ARM32) have Direct3D 12 since revision 5625/5626.
 - Direct3D 12 is on again since revision 5588 (ARM64 and x64 programs, feature level 12_1). Tested: own test programs in all drawing modes Minecraft Bedrock (menu 90 fps on 5614; a world with Vibrant Visuals was last tested on an older revision) and Minecraft Java 26.4.1 through Mesa Dozen (Vulkan). Not tested: other games, tiled resources.
 - New in 5614 (Direct3D 12 only): passes with few or small draws are drawn directly even if they blend, and depth buffers created as R32_FLOAT are compressed. Minecraft Java at the same place: 70 -> 78 fps without a limit, GPU load 65-72 % -> 49 % at 60 fps.
 - 24-bit depth buffers (D24S8) are not compressed, which costs some memory bandwidth. Reason: see the D24S8 patches.
