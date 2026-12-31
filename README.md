@@ -73,7 +73,7 @@ Everything in `Drivers/` is the exact set that runs on the phone (2026-12-31).
 
 | Feature                     | Notes                                            | Status |
 |:----------------------------|:-------------------------------------------------|:------:|
-| 🧠 NPU (Hexagon 698)         | Runs programs made for it, among them TensorFlow Lite image models ([test program](Source/NPU/tflite/README.md), needs a file from the phone's Android). Windows' own AI functions cannot use it | ⚠️ |
+| 🧠 NPU (Hexagon 698)         | Runs programs made for it, among them TensorFlow Lite image models ([test program](Source/NPU/tflite/README.md)). Windows' own AI functions cannot use it | ⚠️ |
 | 🖥️ 90 Hz AMOLED             |                                                  | ✅ |
 | 🎮 DirectX 12                |                                                  | ✅ |
 | 🌈 HDR                       |                                                  | ❌ |
@@ -94,11 +94,9 @@ Everything in `Drivers/` is the exact set that runs on the phone (2026-12-31).
   1. Create an empty file `umi-modem.install` on the EFI partition (the one with `UMI_ESP_TARGET.TAG`) and restart: Windows sees the modem, but it does not run yet.
   2. Install all packages in `Drivers\Modem` with `pnputil /add-driver <inf> /install`.
   3. Delete `umi-modem.install`, create an empty file `umi-modem.on` in the same place and restart. To switch the modem off again, delete `umi-modem.on`.
-  4. For the call window, copy `Apps\CallWindow\CallWindow.exe` to `C:\Program Files\CallWindow` and put a shortcut to it into the startup folder (`shell:startup`). It stays hidden until there is a call. Without it, a Windows like tiny11 shows nothing to end a call with.
   - Later, never install or update these packages while the modem runs, the phone can reset. Delete `umi-modem.on` and restart first.
 
-- **Flashlight (optional):** Windows 11 has no flashlight button of its own. Copy `Apps\Flashlight\Flashlight.exe` to `C:\Program Files\Flashlight`; for an icon next to the clock (one tap: on or off), put a shortcut to it with `/tray` into the startup folder (`shell:startup`).
-- **Remote control (optional):** copy the folder `Apps\Remote` to `C:\Program Files\Remote Control` and make a Start menu shortcut to `Remote.exe`. TVs, TV boxes, air conditioners, fans, lights and more, with a search that tries the codes one by one. 409 air conditioners have full control (power, temperature, mode, fan, swing): their codes in `ac.dat` come from [SmartIR](https://github.com/smartHomeHub/SmartIR) (MIT license, see `SmartIR-LICENSE.txt`). The list here has the 221 remotes of [Flipper-IRDB](https://github.com/Lucaslhm/Flipper-IRDB) that are clearly under CC0. For the full list (2055 remotes) download Flipper-IRDB yourself and run `python3 -I Source/Remote/pack.py FLIPPER-IRDB-FOLDER remotes.dat`, then put `remotes.dat` next to `Remote.exe`. `Remote.exe "TVs\Samsung\AA-00721A" Power` sends one code without a window.
+- **Apps come with the drivers:** installing them also installs the call window (with the sound driver; it stays hidden until there is a call), the flashlight icon next to the clock (with the camera flash driver) and Remote Control in the Start menu (with the infrared driver). Nothing has to be copied. Remote Control: 409 air conditioners have full control (power, temperature, mode, fan, swing): their codes in `ac.dat` come from [SmartIR](https://github.com/smartHomeHub/SmartIR) (MIT license, see `SmartIR-LICENSE.txt`). The list here has the 221 remotes of [Flipper-IRDB](https://github.com/Lucaslhm/Flipper-IRDB) that are clearly under CC0. For the full list (2055 remotes) download Flipper-IRDB yourself and run `python3 -I Source/Remote/pack.py FLIPPER-IRDB-FOLDER remotes.dat`, then put `remotes.dat` next to `Remote.exe`. `Remote.exe "TVs\Samsung\AA-00721A" Power` sends one code without a window.
 - **GPU off after two crashes:** if Windows crashes twice in a row shortly after the start, the GPU driver stays off for one start (no blur, slow), so that the phone can be repaired. The next restart tries it again
 
 ## Known limits

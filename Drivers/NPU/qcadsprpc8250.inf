@@ -31,6 +31,7 @@ qcadsprpc8250.sys = 1
 "cdsp.b11"=1,fw
 "cdsp.mdt"=1,fw
 "fastrpc_shell_unsigned_3"=1,fw
+"libhexagon_nn_skel.so"=1,fw
 "libumi_npu_skel.so"=1,fw
 
 [Manufacturer]
@@ -88,4 +89,5 @@ Npu.SvcDesc    = "Qualcomm(R) Hexagon(TM) 698 FastRPC Device"
 "cdsp.b11"
 "cdsp.mdt"
 "fastrpc_shell_unsigned_3"
+"libhexagon_nn_skel.so"
 "libumi_npu_skel.so"

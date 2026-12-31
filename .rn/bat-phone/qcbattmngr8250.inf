@@ -1,0 +1,57 @@
+[Version]
+Signature="$WINDOWS NT$"
+Class=Battery
+ClassGuid={72631e54-78a4-11d0-bcf7-00aa00b7b32a}
+Provider=%Provider%
+DriverVer=12/31/2026,1.2.0.8
+CatalogFile=qcbattmngr8250.cat
+PnpLockdown=1
+
+[Manufacturer]
+%Provider%=Models,NTARM64
+
+[Models.NTARM64]
+%Device%=Install,ACPI\UMI0006
+
+[DestinationDirs]
+Files=13
+
+[SourceDisksNames]
+1=%Disk%
+
+[SourceDisksFiles]
+qcbattmngr8250.sys=1
+
+[Install.NT]
+CopyFiles=Files
+AddReg=WindowsSettings
+
+[Files]
+qcbattmngr8250.sys
+
+[Install.NT.Services]
+AddService=qcbattmngr8250,0x2,Service
+
+[Service]
+DisplayName=%Device%
+ServiceType=1
+StartType=3
+ErrorControl=1
+ServiceBinary=%13%\qcbattmngr8250.sys
+
+[Install.NT.Wdf]
+KmdfService=qcbattmngr8250,Wdf
+
+[Wdf]
+KmdfLibraryVersion=1.31
+
+[Strings]
+Provider="UMI development"
+Device="Qualcomm(R) Power Management Battery Manager Device"
+Disk="Qualcomm Battery Manager Driver Disk"
+
+[WindowsSettings]
+HKLM,SYSTEM\CurrentControlSet\Control\USB,OsDefaultRoleSwitchMode,0x00010001,2
+HKLM,SYSTEM\CurrentControlSet\Control\Power,HibernateEnabled,0x00010001,0
+HKLM,SYSTEM\CurrentControlSet\Control\Power\User\PowerSchemes\381b4222-f694-41f0-9685-ff5bb260df2e\2e601130-5351-4d9d-8e04-252966bad054\d502f7ee-1dc7-4efd-a55d-f04b6f5c0545,ACSettingIndex,0x00010001,0
+HKLM,SYSTEM\CurrentControlSet\Control\Power\User\PowerSchemes\381b4222-f694-41f0-9685-ff5bb260df2e\2e601130-5351-4d9d-8e04-252966bad054\d502f7ee-1dc7-4efd-a55d-f04b6f5c0545,DCSettingIndex,0x00010001,0

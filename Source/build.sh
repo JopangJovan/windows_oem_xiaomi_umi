@@ -74,7 +74,7 @@ package() {
     cp "../$inf.inf" .
     [ -z "$4" ] || read -ra firmware <<<"$(python3 "$SRC/add_firmware.py" "$inf.inf" "$FIRMWARE/$4" "$5" | tr '\n' ' ')"
     files=(*.inf)
-    for extra in *.sys *.dll *.bin *.tlv; do [ -e "$extra" ] && files+=("$extra"); done
+    for extra in *.sys *.dll *.bin *.tlv *.exe *.dat *.txt; do [ -e "$extra" ] && files+=("$extra"); done
     bash /ws/tools/generate-cat-file/gencat.sh -o "$TMP/$inf.cat" -h "$id" -O _v100_ARM64 -A 2:10.0 \
         "${files[@]}" "${firmware[@]}" >/dev/null
     sign "$TMP/$inf.cat" "$inf.cat"
@@ -91,6 +91,7 @@ build_audio() {
     clean Audio
     EXTRA="${ULTRA_TEST:+-DUMI_ULTRA_TEST} ${VOICE_TEST:+-DUMI_VOICE_TEST}" driver Audio cs35l41 DriverEntry \
         "umi_adsp.c umi_cs35l41.c umi_mic.c umi_sound.c umi_tune.c umi_voice.c umi_wavert.cpp" "portcls stdunk ksguid" # umi_mic.c includes umi_ultra.c
+    cp "$SRC"/../Apps/CallWindow/CallWindow.exe out/
     package Audio cs35l41 'ACPI\UMI0005' audio cs35l41
 }
 
@@ -122,11 +123,13 @@ build_camera() {
 build_flash() {
     clean Flash
     driver Flash qccamflash8250 FxDriverEntry qccamflash8250.c ""
+    cp "$SRC"/../Apps/Flashlight/Flashlight.exe out/
     package Flash qccamflash8250 'ACPI\QCOM252A'
 }
 build_infrared() {
     clean Infrared
     driver Infrared irspi FxDriverEntry irspi.c ""
+    cp "$SRC"/../Apps/Remote/* out/
     package Infrared irspi 'ACPI\UMI000C'
 }
 

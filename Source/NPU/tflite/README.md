@@ -7,9 +7,8 @@ Needed, not part of this repository:
 
 - TensorFlow 2.17.0 source, and `hexagon_nn_headers_v1.20.0.9.tgz` (the address is in its `third_party/hexagon/workspace.bzl`)
 - llvm-mingw (built with 20261215), target `aarch64-w64-mingw32`
-- `libhexagon_nn_skel.so` from the phone's Android (`/vendor/lib/rfsa/adsp`), copied next to the NPU driver's other files
-  (`C:\Windows\System32\drivers\qcadsprpc8250`) or added to `soc-port/fw/cdsp` before the driver package is built. It is
-  Qualcomm's file and is not published here; without it the driver works, but not this program.
+
+`libhexagon_nn_skel.so`, Qualcomm's program on the DSP side, comes with the NPU driver (`Drivers/NPU`).
 
 Build: `cmake -S . -B build -DCMAKE_SYSTEM_NAME=Windows -DCMAKE_SYSTEM_PROCESSOR=ARM64`
 `-DCMAKE_C_COMPILER=aarch64-w64-mingw32-clang -DCMAKE_CXX_COMPILER=aarch64-w64-mingw32-clang++`

@@ -18,6 +18,7 @@ for f in (A / 'pkg').iterdir():
     if (
         f.suffix.lower() in ('.bat', '.cer', '.cat', '.log')
         or f.name in ('qcdxkm8280.sys', 'qcdx8280.inf')
+        or f.name == 'qcdxwsaum.img'
         or (O / f.name).exists()
     ):
         continue
@@ -877,6 +878,9 @@ else:  # an update must also remove the entries of older versions
     )
     assert n_ == 3, n_
     t = t.rstrip() + '\r\n\r\n[QCDX_No32BitDriver]\r\n' + ''.join(f'HKR,, {v}\r\n' for v in gone)
+# qcdxwsaum.img (146 MB) only served Android apps inside Windows, which Microsoft discontinued: without it nothing has to be unpacked
+t = re.sub(r'(?m)^qcdxwsaum\.img[^\r\n]*\r?\n', '', t)
+(O / 'qcdxwsaum.img').unlink(missing_ok=True)
 (O / 'qcdx8280.inf').write_bytes(
     b'\xff\xfe' + t.lstrip('\ufeff').replace(old, f'DriverVer = 12/25/2026,30.0.4375.{rev}').encode('utf-16le')
 )

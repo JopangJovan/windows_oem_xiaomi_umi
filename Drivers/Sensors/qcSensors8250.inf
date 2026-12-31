@@ -5,7 +5,7 @@ Signature   = "$WINDOWS NT$"
 Class       = System
 ClassGuid   = {4D36E97D-E325-11CE-BFC1-08002BE10318}
 Provider    = %MfgName%
-DriverVer   = 12/31/2026,1.2.0.3
+DriverVer   = 12/31/2026,1.2.0.4
 CatalogFile = qcSensors8250.cat
 PnpLockdown = 1
 
@@ -51,6 +51,7 @@ qcSensors8250.sys = 1
 
 [UmiSns_Install.NT]
 CopyFiles = UmiSns_CopyFiles
+AddReg = WindowsSettings
 CopyFiles=Firmware0
 
 [UmiSns_CopyFiles]
@@ -77,6 +78,12 @@ MfgName           = "Xiaomi Mi 10 Windows Project"
 DiskName          = "Qualcomm Sensor Driver Disk"
 UmiSns.DeviceDesc = "Qualcomm(R) All-Ways Aware(TM) Sensor Platform Device"
 UmiSns.SvcDesc    = "Qualcomm(R) All-Ways Aware(TM) Sensor Platform Device"
+
+[WindowsSettings]
+HKLM,SOFTWARE\Microsoft\Windows\CurrentVersion\AutoRotation,Enable,0x00010001,1
+HKLM,SOFTWARE\Microsoft\Windows\CurrentVersion\AutoRotation,SlateEnable,0x00010001,1
+HKLM,SOFTWARE\Microsoft\Windows\CurrentVersion\AutoRotation,SensorPresent,0x00010001,1
+HKLM,SYSTEM\CurrentControlSet\Control\PriorityControl,ConvertibleSlateMode,0x00010001,0
 
 [Firmware0]
 "slpi.b00"

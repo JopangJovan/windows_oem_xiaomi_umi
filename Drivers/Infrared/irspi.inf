@@ -4,7 +4,7 @@ Signature="$WINDOWS NT$"
 Class=HIDClass
 ClassGuid={745a17a0-74d3-11d0-b6fe-00a0c90f57da}
 Provider=%Provider%
-DriverVer=12/31/2026,1.0.0.3
+DriverVer=12/31/2026,1.0.0.4
 CatalogFile=irspi.cat
 PnpLockdown=1
 
@@ -15,16 +15,22 @@ PnpLockdown=1
 %Device%=Install,ACPI\UMI000C
 
 [DestinationDirs]
+App=16422,"Remote Control"
 Files=13
 
 [SourceDisksNames]
 1=%Disk%
 
 [SourceDisksFiles]
+Remote.exe=1
+ac.dat=1
+remotes.dat=1
+SmartIR-LICENSE.txt=1
 irspi.sys=1
 
 [Install.NT]
-CopyFiles=Files
+CopyFiles=Files,App
+ProfileItems=RemoteLink
 
 [Files]
 irspi.sys
@@ -56,3 +62,13 @@ KmdfLibraryVersion=1.31
 Provider="UMI development"
 Device="SPI Infrared Transmitter"
 Disk="SPI Infrared Driver Disk"
+
+[App]
+Remote.exe
+ac.dat
+remotes.dat
+SmartIR-LICENSE.txt
+
+[RemoteLink]
+Name="Remote Control"
+CmdLine=16422,"Remote Control",Remote.exe

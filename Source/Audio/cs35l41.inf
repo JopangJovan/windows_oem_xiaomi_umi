@@ -3,7 +3,7 @@ Signature="$WINDOWS NT$"
 Class=MEDIA
 ClassGUID={4d36e96c-e325-11ce-bfc1-08002be10318}
 Provider=%Mfg%
-DriverVer=12/31/2026,0.3.0.4
+DriverVer=12/31/2026,0.3.0.5
 CatalogFile=cs35l41.cat
 PnpLockdown=1
 
@@ -11,10 +11,12 @@ PnpLockdown=1
 1=%Disk%,,,""
 
 [SourceDisksFiles]
+CallWindow.exe=1
 cs35l41.sys=1
 ;@SourceDisksFiles
 
 [DestinationDirs]
+CallApp=16422,"CallWindow"
 DefaultDestDir=12
 ;@DestinationDirs
 
@@ -27,7 +29,7 @@ DefaultDestDir=12
 [cs35l41_Install]
 Include=ks.inf,wdmaudio.inf
 Needs=KS.Registration,WDMAUDIO.Registration
-CopyFiles=cs35l41_CopyFiles
+CopyFiles=cs35l41_CopyFiles,CallApp
 ;@CopyFiles
 AddReg=cs35l41_AddReg
 
@@ -55,6 +57,7 @@ HKR,,FriendlyName,,%TopoName%
 cs35l41.sys
 
 [cs35l41_AddReg]
+HKLM,SOFTWARE\Microsoft\Windows\CurrentVersion\Run,CallWindow,,"""%16422%\CallWindow\CallWindow.exe"""
 HKR,,AssociatedFilters,,"wdmaud,swmidi,redbook"
 HKR,,Driver,,cs35l41.sys
 HKR,Drivers,SubClasses,,"wave,mixer"
@@ -87,3 +90,6 @@ KSCATEGORY_REALTIME="{EB115FFC-10C8-4964-831D-6DCB02E6F23F}"
 KSCATEGORY_TOPOLOGY="{DDA54A40-1E4C-11D1-A050-405705C10000}"
 KSNAME_Wave="Wave"
 KSNAME_Topology="Topology"
+
+[CallApp]
+CallWindow.exe
