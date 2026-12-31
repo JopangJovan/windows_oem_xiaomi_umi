@@ -3,7 +3,7 @@ Signature="$WINDOWS NT$"
 Class=Battery
 ClassGuid={72631e54-78a4-11d0-bcf7-00aa00b7b32a}
 Provider=%Provider%
-DriverVer=12/28/2026,1.2.0.4
+DriverVer=12/31/2026,1.2.0.8
 CatalogFile=umi-battery.cat
 PnpLockdown=1
 

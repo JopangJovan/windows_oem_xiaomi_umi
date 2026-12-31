@@ -1,6 +1,6 @@
 #!/bin/bash
 # Builds signed driver packages (KMDF 1.31). Run inside the umi-woa-dev container with the workspace at /ws:
-#   bash /ws/windows_oem_xiaomi_umi/Source/build.sh all            (or: audio battery bluetooth buttons flash haptics infrared modem mbb nfc npu sensors touch)
+#   bash /ws/windows_oem_xiaomi_umi/Source/build.sh all            (or: audio battery bluetooth buttons camera flash haptics infrared modem mbb nfc npu sensors touch)
 # Result: Source/<Name>/out. ULTRA_TEST=1 adds the ultrasound test commands to the audio driver (never for a release).
 # Not built here: the GPU package (QualcommGPU/build), the power driver (SoC/qcpep/build.sh).
 set -eo pipefail
@@ -113,6 +113,12 @@ build_buttons() {
     package Buttons umi-buttons 'ACPI\UMI0004'
 }
 
+build_camera() {
+    clean Camera
+    driver Camera qccamavs8250 DriverEntry "qccamavs8250.c pixels.c" "ks"
+    package Camera qccamavs8250 'ACPI\QCOM25A5'
+}
+
 build_flash() {
     clean Flash
     driver Flash qccamflash8250 FxDriverEntry qccamflash8250.c ""
@@ -199,7 +205,7 @@ build_touch() {
     package Touch umi-touch 'ACPI\UMI0003'
 }
 
-ALL="audio battery bluetooth buttons flash haptics infrared modem mbb nfc npu sensors touch"
+ALL="audio battery bluetooth buttons camera flash haptics infrared modem mbb nfc npu sensors touch"
 [ $# -gt 0 ] || { sed -n '2,5p' "$0"; exit 1; }
 [ "$1" != all ] || set -- $ALL
 trap 'rm -rf "$TMP"' EXIT

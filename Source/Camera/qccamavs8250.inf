@@ -1,0 +1,116 @@
+; Main, ultrawide and front camera of the Xiaomi Mi 10. Our own AVStream driver, not made or supported by Qualcomm.
+[Version]
+Signature="$WINDOWS NT$"
+Class=Camera
+ClassGuid={ca3e7ab9-b4c3-4ae6-8251-579ef933890f}
+Provider=%Provider%
+DriverVer=12/31/2026,1.0.0.34
+CatalogFile=qccamavs8250.cat
+PnpLockdown=1
+
+[Manufacturer]
+%Provider%=Models,NTARM64
+
+[Models.NTARM64]
+%Device%=Install,ACPI\QCOM25A5
+
+[DestinationDirs]
+Files=13
+
+[SourceDisksNames]
+1=%Disk%
+
+[SourceDisksFiles]
+qccamavs8250.sys=1
+
+[Install.NT]
+Include=ks.inf,kscaptur.inf
+Needs=KS.Registration,KSCAPTUR.Registration.NT
+CopyFiles=Files
+
+[Files]
+qccamavs8250.sys
+
+[Install.NT.Interfaces]
+AddInterface=%KSCATEGORY_VIDEO%,%FilterRef%,Interface
+AddInterface=%KSCATEGORY_CAPTURE%,%FilterRef%,Interface
+AddInterface=%KSCATEGORY_VIDEO_CAMERA%,%FilterRef%,Interface
+AddInterface=%KSCATEGORY_VIDEO%,%MainRef%,Main
+AddInterface=%KSCATEGORY_CAPTURE%,%MainRef%,Main
+AddInterface=%KSCATEGORY_VIDEO_CAMERA%,%MainRef%,Main
+AddInterface=%KSCATEGORY_VIDEO%,%FrontRef%,Front
+AddInterface=%KSCATEGORY_CAPTURE%,%FrontRef%,Front
+AddInterface=%KSCATEGORY_VIDEO_CAMERA%,%FrontRef%,Front
+
+[Interface]
+AddReg=Interface.AddReg
+DelReg=Rotation.DelReg
+AddProperty=Back.Location
+
+[Interface.AddReg]
+HKR,,CLSID,,%Proxy.CLSID%
+HKR,,FriendlyName,,%Name%
+
+[Main]
+AddReg=Main.AddReg
+DelReg=Rotation.DelReg
+AddProperty=Back.Location
+
+[Main.AddReg]
+HKR,,CLSID,,%Proxy.CLSID%
+HKR,,FriendlyName,,%NameMain%
+
+[Front]
+AddReg=Front.AddReg
+DelReg=Rotation.DelReg
+AddProperty=Front.Location
+
+[Front.AddReg]
+HKR,,CLSID,,%Proxy.CLSID%
+HKR,,FriendlyName,,%NameFront%
+
+; written by driver 1.0.0.25
+[Rotation.DelReg]
+HKR,,FSSensorOrientation
+
+; Where each camera sits: DEVPKEY_Device_PhysicalDeviceLocation as the 20 byte ACPI _PLD (byte 8: user visible, panel
+; 4 = front, 5 = back). Rotation 0: the driver turns the picture for the screen itself (isp.h). Not
+; FSSensorOrientation: with it Windows turns the frames, and the Camera app then stopped after two frames.
+; written by driver 1.0.0.25
+[Rotation.DelReg]
+HKR,,FSSensorOrientation
+
+; Where each camera sits and how its picture is turned, so that apps turn and mirror it with the screen:
+; DEVPKEY_Device_PhysicalDeviceLocation as the 20 byte ACPI _PLD (byte 8: user visible, panel 4 = front, 5 = back; byte
+; 14: rotation in steps of 45 degrees, shifted by 3: rear 90, front 270). Not FSSensorOrientation: with it Windows
+; turns the frames itself, and the Camera app then stopped after two frames.
+[Back.Location]
+{540b947e-8b40-45bc-a8a2-6a0b894cbda2},9,0x1003,,82,00,00,00,00,00,00,00,29,00,00,00,00,00,00,00,00,00,00,00
+
+[Front.Location]
+{540b947e-8b40-45bc-a8a2-6a0b894cbda2},9,0x1003,,82,00,00,00,00,00,00,00,21,00,00,00,00,00,00,00,00,00,00,00
+
+[Install.NT.Services]
+AddService=qccamavs8250,0x2,Service
+
+[Service]
+DisplayName=%Device%
+ServiceType=1
+StartType=3
+ErrorControl=1
+ServiceBinary=%13%\qccamavs8250.sys
+
+[Strings]
+Provider="UMI development"
+Device="Xiaomi Mi 10 Cameras"
+Name="Mi 10 Ultrawide Camera"
+NameFront="Mi 10 Front Camera"
+NameMain="Mi 10 Main Camera"
+Disk="Mi 10 Camera Package"
+Proxy.CLSID="{17CCA71B-ECD7-11D0-B908-00A0C9223196}"
+KSCATEGORY_VIDEO="{6994AD05-93EF-11D0-A3CC-00A0C9223196}"
+KSCATEGORY_CAPTURE="{65E8773D-8F56-11D0-A3B9-00A0C9223196}"
+KSCATEGORY_VIDEO_CAMERA="{E5323777-F976-4F5B-9B55-B94699C46E44}"
+FilterRef="{5B0C8F2E-6F0B-4E0B-9C5D-8A1F3C7E2D11}"
+FrontRef="{5B0C8F2E-6F0B-4E0B-9C5D-8A1F3C7E2D12}"
+MainRef="{5B0C8F2E-6F0B-4E0B-9C5D-8A1F3C7E2D13}"

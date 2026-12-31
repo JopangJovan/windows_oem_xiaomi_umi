@@ -12,6 +12,7 @@
 #include <ntstrsafe.h>
 #include <wdf.h>
 #include <batclass.h>
+#include "chargeguard.h"
 
 /* Requests of qcspmi, the same ones qcpmic uses. Address = (sid << 16) | (periph << 8) | reg. */
 #define SPMI_TARGET_NAME        L"\\Device\\Spmi\\SUPERUSER"
@@ -51,6 +52,13 @@ typedef struct _SPMI_REQ {
 #define REG_CHG_STATUS_1   0x06u /* bits[2:0] charger_status */
 #define REG_CHG_STATUS_2   0x07u /* bit 5 = VBATT_GTET_INHIBIT */
 #define REG_CHG_ENABLE_CMD 0x42u /* bit 0 = CHARGING_ENABLE_CMD_BIT */
+#define REG_CHG_PAUSE_CMD  0x43u /* bit 0 = CHARGING_PAUSE_CMD_BIT */
+#define REG_CHG_STATUS_7   0x0Du /* battery temperature limits (JEITA) reached */
+#define REG_CHG_FCC_CFG    0x61u /* fast charge current, 50 mA units */
+#define REG_CHG_FV_CFG     0x70u /* float voltage, 3600 mV + 10 mV units */
+#define REG_CHG_ITERM_HI_MSB 0x67u /* ADC termination current, big endian */
+#define REG_CHG_SAFETY_TIMER 0xA2u
+#define REG_MISC_WD_PET      0x43u
 
 /* SMB5 DCDC / OTG (0x1100) offsets */
 #define REG_DCDC_POWER_PATH   0x0Bu /* POWER_PATH_STATUS */
@@ -175,6 +183,8 @@ typedef struct _BATT_CTX {
     BOOLEAN WlsDone;
     UCHAR WlsBad;
     UCHAR LastPort[3];
+    struct guard Guard;
+    unsigned ChargeHold; /* last logged */
     ULONG PlugTicks;
     ULONG PdVoltageMv;
     ULONG PdCurrentMa;
@@ -369,7 +379,8 @@ static void Smb5InitHw(PBATT_CTX c)
                        0x00); /* start with OTG off until Rd detected */
     }
     if (c->WrUsbin) {
-        SpmiUpdateBits(c, c->ApidUsbin, c->WrUsbin, REG_USBIN_CMD_IL, 0x01, 0x00);      /* clear USBIN_SUSPEND */
+        if (!c->Guard.port_hot)
+            SpmiUpdateBits(c, c->ApidUsbin, c->WrUsbin, REG_USBIN_CMD_IL, 0x01, 0x00);      /* clear USBIN_SUSPEND */
         SpmiUpdateBits(c, c->ApidUsbin, c->WrUsbin, REG_USBIN_TYPEC_CFG, 0x80, 0x00);   /* clear BC1P2_START_ON_CC */
         SpmiUpdateBits(c, c->ApidUsbin, c->WrUsbin, REG_USBIN_OPT1_CFG, 0x08, 0x08);    /* BC1P2_SRC_DETECT */
         SpmiUpdateBits(c, c->ApidUsbin, c->WrUsbin, REG_USBIN_ICL_OPT, 0x01, 0x01);     /* USBIN_MODE_CHG */
@@ -380,15 +391,21 @@ static void Smb5InitHw(PBATT_CTX c)
     }
     if (c->WrMisc) {
         SpmiUpdateBits(c, c->ApidMisc, c->WrMisc, REG_MISC_AICL_RERUN, 0x03, 0x00);
-        SpmiWriteByte(c->WrMisc, REG_MISC_SNARL_WD_CFG, 0x00); /* disable wdog */
-        SpmiUpdateBits(c, c->ApidMisc, c->WrMisc, REG_MISC_WD_CFG, 0xC2, 0x00);
+        /* As Android: if nobody pets it for 64 + 8 s (Windows hung or stopped), the charger stops charging */
+        SpmiWriteByte(c->WrMisc, REG_MISC_SNARL_WD_CFG, 0xFB);
+        SpmiUpdateBits(c, c->ApidMisc, c->WrMisc, REG_MISC_WD_CFG, 0xC2, 0x42);
+        SpmiWriteByte(c->WrMisc, REG_MISC_WD_PET, 0x01);
     }
     if (c->WrTypec) {
         /* Enable Dual-Role Port (Try.SNK): Sink for chargers/PCs, Source+5V OTG boost for USB devices */
         SpmiUpdateBits(c, c->ApidTypec, c->WrTypec, REG_TYPEC_MODE_CFG, 0x1F, 0x10);
     }
     if (c->WrChg) {
-        SpmiUpdateBits(c, c->ApidChg, c->WrChg, REG_CHG_ENABLE_CMD, 0x01, 0x01); /* CHARGING_ENABLE */
+        SpmiWriteByte(c->WrChg, REG_CHG_SAFETY_TIMER, 0x03);  /* 1536 min */
+        SpmiWriteByte(c->WrChg, REG_CHG_ITERM_HI_MSB, 0xFD);  /* full at 220 mA: -220 * 32767 / 10000 */
+        SpmiWriteByte(c->WrChg, REG_CHG_ITERM_HI_MSB + 1, 0x30);
+        /* Off until the first reading passes charge_guard() */
+        SpmiUpdateBits(c, c->ApidChg, c->WrChg, REG_CHG_ENABLE_CMD, 0x01, 0x00);
     }
     UCHAR tc_snk = 0, tc_mode = 0, ppath = 0, usbin_il = 0;
     SpmiReadByte(c, c->ApidTypec, REG_TYPEC_SNK_STATUS, &tc_snk);
@@ -403,10 +420,9 @@ static void Smb5ConfigurePluggedInLocked(PBATT_CTX c)
 {
     if (!c->WrUsbin)
         return;
-    /* Always ensure USBIN is not suspended and charging is enabled */
-    SpmiUpdateBits(c, c->ApidUsbin, c->WrUsbin, REG_USBIN_CMD_IL, 0x01, 0x00);
-    if (c->WrChg)
-        SpmiUpdateBits(c, c->ApidChg, c->WrChg, REG_CHG_ENABLE_CMD, 0x01, 0x01);
+    /* Always ensure USBIN is not suspended */
+    if (!c->Guard.port_hot)
+        SpmiUpdateBits(c, c->ApidUsbin, c->WrUsbin, REG_USBIN_CMD_IL, 0x01, 0x00);
 
     UCHAR apsd_st = 0, apsd_res = 0;
     if (!NT_SUCCESS(SpmiReadByte(c, c->ApidUsbin, REG_USBIN_APSD_STATUS, &apsd_st)))
@@ -458,18 +474,21 @@ static void Smb5ConfigurePluggedInLocked(PBATT_CTX c)
 
 /* ---- Charger input, measured by the PM8150B's ADC (peripheral 0x3100, Linux qcom-spmi-adc5.c) ---- */
 #define PPID_PM8150B_VADC 0x231u
+#define ADC_ABSOLUTE      0x28u /* calibration, decimation 840 */
+#define ADC_RATIOMETRIC   0x18u
+#define ADC_CH_CONN_THERM 0x4Fu /* USB connector thermistor, 100k pull-up */
 #define ADC_CH_USB_IN_I   0x07u /* 0.2 V per A */
 #define ADC_CH_MID_CHG    0x1Eu /* input voltage behind the input switch, divided by 6 (Android uses it for the PM8150B) \
                                  */
 
 static void PdSleepMs(ULONG ms);
 
-static BOOLEAN AdcReadUv(PBATT_CTX c, UCHAR ch, ULONG *uv)
+static BOOLEAN AdcReadUv(PBATT_CTX c, UCHAR ch, UCHAR dig, ULONG *uv)
 {
     const USHORT a = PPID_PM8150B_VADC;
     UCHAR st = 0, d[2] = {0, 0};
-    if (!NT_SUCCESS(SpmiWriteByte(a, 0x42, 0x28)))
-        return FALSE;             /* absolute calibration, decimation 840 */
+    if (!NT_SUCCESS(SpmiWriteByte(a, 0x42, dig)))
+        return FALSE;
     SpmiWriteByte(a, 0x43, 0x84); /* average of 16 */
     SpmiWriteByte(a, 0x44, ch);
     SpmiWriteByte(a, 0x45, 0x02); /* settle 200 us */
@@ -498,10 +517,10 @@ static BOOLEAN AdcReadUv(PBATT_CTX c, UCHAR ch, ULONG *uv)
 static BOOLEAN MeasureInput(PBATT_CTX c, ULONG *mv, ULONG *ma)
 {
     ULONG v = 0, i = 0, sum = 0;
-    if (!AdcReadUv(c, ADC_CH_MID_CHG, &v))
+    if (!AdcReadUv(c, ADC_CH_MID_CHG, ADC_ABSOLUTE, &v))
         return FALSE;
     for (ULONG n = 0; n < 4u; n++) {
-        if (!AdcReadUv(c, ADC_CH_USB_IN_I, &i))
+        if (!AdcReadUv(c, ADC_CH_USB_IN_I, ADC_ABSOLUTE, &i))
             return FALSE;
         sum += i;
     }
@@ -518,6 +537,18 @@ static void LogInputLocked(PBATT_CTX c, const char *what, LONG batt_ma, UCHAR st
     SpmiReadByte(c, c->ApidDcdc, 0x08, &icl); /* input limit in effect, 50 mA units */
     SpmiReadByte(c, c->ApidDcdc, 0x0A, &aicl);
     SpmiReadByte(c, c->ApidDcdc, REG_DCDC_POWER_PATH, &path);
+    UCHAR regs[9] = {0};
+    for (ULONG i = 0; i < RTL_NUMBER_OF(regs); i++)
+        SpmiReadByte(c, c->ApidChg, (UCHAR)(REG_CHG_STATUS_1 + i), &regs[i]);
+    BattLog("chgr: status 1-9 %02x %02x %02x %02x %02x %02x %02x %02x %02x\n", regs[0], regs[1], regs[2], regs[3], regs[4],
+            regs[5], regs[6], regs[7], regs[8]);
+    UCHAR pause = 0xEE, jeita = 0xEE, fcc = 0xEE, fv = 0xEE;
+    SpmiReadByte(c, c->ApidChg, REG_CHG_PAUSE_CMD, &pause);
+    SpmiReadByte(c, c->ApidChg, REG_CHG_STATUS_7, &jeita);
+    SpmiReadByte(c, c->ApidChg, REG_CHG_FCC_CFG, &fcc);
+    SpmiReadByte(c, c->ApidChg, REG_CHG_FV_CFG, &fv);
+    BattLog("chgr: pause=%02x temp=%02x fast-current=%umA float=%umV\n", pause, jeita, (ULONG)fcc * 50u,
+            3600u + (ULONG)fv * 10u);
     BattLog("in: %s %umV %umA = %umW%s (limit %umA aicl=%02x path=%02x) battery %dmA chg=%02x\n", what, mv, ma,
             mv * ma / 1000u, ok ? "" : " NOT MEASURED", (ULONG)icl * 50u, aicl, path, -batt_ma, st1);
 }
@@ -538,7 +569,8 @@ static void WirelessLocked(PBATT_CTX c, BOOLEAN present)
     if (!present) {
         if (c->WlsStep) {
             SpmiUpdateBits(c, c->ApidUsbin, c->WrUsbin, REG_USBIN_CMD_ICL_OVR, 0x01, 0x00);
-            SpmiUpdateBits(c, c->ApidUsbin, c->WrUsbin, REG_USBIN_CMD_IL, 0x01, 0x00);
+            if (!c->Guard.port_hot)
+                SpmiUpdateBits(c, c->ApidUsbin, c->WrUsbin, REG_USBIN_CMD_IL, 0x01, 0x00);
             SpmiUpdateBits(c, c->ApidUsbin, c->WrUsbin, REG_USBIN_LOAD_CFG, 0x10, 0x00);
             SpmiWriteByte(c->WrUsbin, REG_USBIN_ADAPTER_ALLOW, 0x03);
             c->WlsStep = 0;
@@ -554,8 +586,6 @@ static void WirelessLocked(PBATT_CTX c, BOOLEAN present)
         SpmiUpdateBits(c, c->ApidUsbin, c->WrUsbin, REG_USBIN_CMD_ICL_OVR, 0x01,
                        0x01); /* Android: SW_OVERRIDE_NO_CC_MODE */
         SpmiUpdateBits(c, c->ApidUsbin, c->WrUsbin, REG_USBIN_LOAD_CFG, 0x10, 0x10);
-        if (c->WrChg)
-            SpmiUpdateBits(c, c->ApidChg, c->WrChg, REG_CHG_ENABLE_CMD, 0x01, 0x01);
         c->WlsStep = 2;
         c->WlsBad = 0;
     } else {
@@ -589,7 +619,8 @@ static void WirelessLocked(PBATT_CTX c, BOOLEAN present)
         }
     }
     SpmiWriteByte(c->WrUsbin, REG_USBIN_ICL_CFG, c->WlsStep); /* 50 mA units */
-    SpmiUpdateBits(c, c->ApidUsbin, c->WrUsbin, REG_USBIN_CMD_IL, 0x01, 0x00);
+    if (!c->Guard.port_hot)
+        SpmiUpdateBits(c, c->ApidUsbin, c->WrUsbin, REG_USBIN_CMD_IL, 0x01, 0x00);
     if (c->WrMisc)
         SpmiUpdateBits(c, c->ApidMisc, c->WrMisc, 0x44, 0x01, 0x01); /* RERUN_AICL: use the new limit */
     if (!c->WlsDone)
@@ -901,16 +932,64 @@ static NTSTATUS SpmiInit(PBATT_CTX c)
     return STATUS_SUCCESS;
 }
 
+static BOOLEAN SetChargerReg(PBATT_CTX c, UCHAR reg, UCHAR want)
+{
+    UCHAR v = 0;
+    if (!NT_SUCCESS(SpmiReadByte(c, c->ApidChg, reg, &v)))
+        return FALSE;
+    if (v == want)
+        return TRUE;
+    SpmiWriteByte(c->WrChg, reg, want);
+    return NT_SUCCESS(SpmiReadByte(c, c->ApidChg, reg, &v)) && v == want;
+}
+
+/* The only place that switches charging on. Runs with every sample. */
+static void ChargeGuardLocked(PBATT_CTX c, const UMI_BATT_SAMPLE *s, BOOLEAN readings_ok)
+{
+    if (!c->WrChg || c->ApidChg == SPMI_NO_APID)
+        return;
+    UCHAR st2 = 0, st7 = 0;
+    ULONG uv = 0;
+    BOOLEAN ok = readings_ok;
+    ok = NT_SUCCESS(SpmiReadByte(c, c->ApidChg, REG_CHG_STATUS_2, &st2)) && ok;
+    ok = NT_SUCCESS(SpmiReadByte(c, c->ApidChg, REG_CHG_STATUS_7, &st7)) && ok;
+    ok = AdcReadUv(c, ADC_CH_CONN_THERM, ADC_RATIOMETRIC, &uv) && ok;
+    int port = guard_port_temp(uv);
+    unsigned hold = charge_guard(&c->Guard, ok, (int)s->TempTenthK - 2732, (int)s->VoltageMv, port,
+                                 (st2 & 0x02) || (st7 & 0x0F));
+    /* limits first, then the switch */
+    if (!SetChargerReg(c, REG_CHG_FV_CFG, (UCHAR)((c->Guard.fv_mv - 3600) / 10)) ||
+        !SetChargerReg(c, REG_CHG_FCC_CFG, (UCHAR)(c->Guard.fcc_ma / 50)))
+        hold |= HOLD_UNKNOWN;
+    if (c->WrUsbin) {
+        if (hold & HOLD_PORT)
+            SpmiUpdateBits(c, c->ApidUsbin, c->WrUsbin, REG_USBIN_CMD_IL, 0x01, 0x01);
+        else if (c->ChargeHold & HOLD_PORT)
+            SpmiUpdateBits(c, c->ApidUsbin, c->WrUsbin, REG_USBIN_CMD_IL, 0x01, 0x00);
+    }
+    SpmiUpdateBits(c, c->ApidChg, c->WrChg, REG_CHG_ENABLE_CMD, 0x01, hold ? 0x00 : 0x01);
+    if (c->WrMisc)
+        SpmiWriteByte(c->WrMisc, REG_MISC_WD_PET, 0x01);
+    if (hold != c->ChargeHold)
+        BattLog("guard: charging %s (hold=%02x batt %d dC %umV port %d dC, limit %dmA %dmV, chg %02x %02x)\n",
+                hold ? "off" : "allowed", hold, (int)s->TempTenthK - 2732, s->VoltageMv, port, c->Guard.fcc_ma,
+                c->Guard.fv_mv, st2, st7);
+    c->ChargeHold = hold;
+}
+
 static BOOLEAN ReadHardwareSampleLocked(PBATT_CTX c, UMI_BATT_SAMPLE *out)
 {
     UMI_BATT_SAMPLE s;
     RtlZeroMemory(&s, sizeof(s));
     s.TempTenthK = c->Sample.Valid ? c->Sample.TempTenthK : 2982u;
+    BOOLEAN temp_ok = FALSE, volt_ok = FALSE; /* read now, not carried over */
 
     /* 1. Atomic 2-byte SOC read (0x4009..0x400A): both bytes must match */
     UCHAR cap[2] = {0, 0};
-    if (!NT_SUCCESS(SpmiReadBurst(c, c->ApidFgSoc, REG_FG_MONOTONIC_SOC, cap, 2)))
+    if (!NT_SUCCESS(SpmiReadBurst(c, c->ApidFgSoc, REG_FG_MONOTONIC_SOC, cap, 2))) {
+        ChargeGuardLocked(c, &s, FALSE);
         return FALSE;
+    }
     s.CapRaw0 = cap[0];
     s.CapRaw1 = cap[1];
     if (cap[0] != cap[1] && c->Sample.Valid) {
@@ -940,6 +1019,7 @@ static BOOLEAN ReadHardwareSampleLocked(PBATT_CTX c, UMI_BATT_SAMPLE *out)
         if (mv >= 2500u && mv <= 5000u) {
             s.VoltageMv = mv;
             mv_calc = mv;
+            volt_ok = TRUE;
         } else {
             s.VoltageMv = c->Sample.Valid ? c->Sample.VoltageMv : BATTERY_UNKNOWN_VOLTAGE;
         }
@@ -966,10 +1046,11 @@ static BOOLEAN ReadHardwareSampleLocked(PBATT_CTX c, UMI_BATT_SAMPLE *out)
         if (NT_SUCCESS(SpmiReadBurst(c, c->ApidFgAdc, REG_FG_ADC_BATT_TEMP, tb, 2))) {
             SHORT raw_t = (SHORT)((USHORT)tb[0] | ((USHORT)tb[1] << 8));
             s.RawTemp = (USHORT)raw_t;
-            if (raw_t >= -20 && raw_t <= 90 && raw_t != 0)
+            /* Whole degrees C (the log moves in steps of 1). Anything else is no reading: the charge guard then holds. */
+            if (raw_t >= -40 && raw_t <= 100 && raw_t != 0) {
                 s.TempTenthK = (ULONG)((LONG)raw_t * 10 + 2732);
-            else if (raw_t >= -200 && raw_t <= 900 && raw_t != 0)
-                s.TempTenthK = (ULONG)((LONG)raw_t + 2732);
+                temp_ok = TRUE;
+            }
         }
     }
 
@@ -992,6 +1073,8 @@ static BOOLEAN ReadHardwareSampleLocked(PBATT_CTX c, UMI_BATT_SAMPLE *out)
                 otg_src = TRUE;
         }
     }
+    if (c->Guard.port_hot)
+        otg_src = FALSE;
     if (c->WrDcdc && otg_src != c->PrevOtgOn) {
         /* 1. Drive Xiaomi Mi 10 external 5V OTG boost IC via PM8150B GPIO12 (0xCB00, active-high) */
         if (c->WrGpio12) {
@@ -1080,6 +1163,8 @@ static BOOLEAN ReadHardwareSampleLocked(PBATT_CTX c, UMI_BATT_SAMPLE *out)
             s.PowerState = BATTERY_DISCHARGING;
         }
     }
+
+    ChargeGuardLocked(c, &s, temp_ok && volt_ok);
 
     if ((s.PowerState & BATTERY_DISCHARGING) && s.SocPercent <= 5u)
         s.PowerState |= BATTERY_CRITICAL;
@@ -1338,7 +1423,7 @@ NTSTATUS BattPrepareHardware(_In_ WDFDEVICE Device, _In_ WDFCMRESLIST Raw, _In_ 
     UNREFERENCED_PARAMETER(Tr);
     PBATT_CTX c = GetBattCtx(Device);
     BattLogInit();
-    BattLog("=== UMI Battery KMDF v1.2.0.4 (USB-PD Sink + Ext 5V Boost GPIO12 + OTG + VCONN) PrepareHardware ===\n");
+    BattLog("=== UMI Battery KMDF v1.2.0.8 (USB-PD Sink + Ext 5V Boost GPIO12 + OTG + VCONN) PrepareHardware ===\n");
 
     NTSTATUS st = SpmiInit(c);
     if (!NT_SUCCESS(st)) {
