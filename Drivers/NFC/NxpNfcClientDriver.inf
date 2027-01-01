@@ -5,7 +5,7 @@ Signature="$WINDOWS NT$"
 Class=Proximity
 ClassGuid={5630831C-06C9-4856-B327-F5D32586E060}
 Provider=%Provider%
-DriverVer=12/31/2026,1.0.0.5
+DriverVer=12/31/2026,1.0.0.6
 CatalogFile=NxpNfcClientDriver.cat
 PnpLockdown=1
 
@@ -46,6 +46,8 @@ Needs=WUDFRD.NT.Services
 [Install.NT.Wdf]
 UmdfService=NxpNfcClientDriver,Umdf
 UmdfServiceOrder=NxpNfcClientDriver
+; a crash of this driver must not take the sensors, which Windows would put in the same process, with it
+UmdfHostProcessSharing=ProcessSharingDisabled
 UmdfDirectHardwareAccess=AllowDirectHardwareAccess
 UmdfFileObjectPolicy=AllowNullAndUnknownFileObjects
 UmdfFsContextUsePolicy=CannotUseFsContexts

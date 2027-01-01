@@ -7,7 +7,7 @@ These driver files are not perfect, typos may exist, feel free to file an issue 
 
 ## Hardware Support
 
-Everything in `Drivers/` is the exact set that runs on the phone (2026-12-31).
+Everything in `Drivers/` is the exact set that runs on the phone (2027-01-01).
 
 | Feature                | Notes | Status |
 |:-----------------------|:------|:------:|
@@ -31,7 +31,7 @@ Everything in `Drivers/` is the exact set that runs on the phone (2026-12-31).
 | 📸 Camera Flash         |       | ✅ |
 | 🏷️ NFC                 |       | ✅ |
 | 📸 Camera               | Main, ultrawide and front cameras at 30 fps. Telephoto, macro and depth do not work | ⚠️ |
-| 🧬 Fingerprint scanner  |       | ❌ |
+| 🧬 Fingerprint scanner  | Windows Hello unlocks with a finger registered in Android. Needs files from your own phone and a manual setup: [details](Source/Fingerprint/README.md) | ⚠️ |
 
 ### Detailed status
 
@@ -103,11 +103,13 @@ Everything in `Drivers/` is the exact set that runs on the phone (2026-12-31).
 
 - Camera: the picture is processed on the CPU, at 30 fps. No 60 fps, no full-resolution photos.
 - Charging in Windows is not reliable yet. The charging protections in `Source/Battery` (they follow Android's temperature and voltage limits) have not run on a phone and are not in the package in `Drivers/Battery`. Do not use a swollen or damaged battery.
-- The camera light is a steady light only (at most 150 mA per LED), there is no flash for photos. NFC reads tags and cards; payments and card emulation are off.
+- The camera light is a steady light only (at most 150 mA per LED), there is no flash for photos. NFC reads tags and cards; payments and card emulation are off. The NFC driver has crashed a few times; it runs in its own process so that it does not take the sensors with it, and the cause is not found yet.
+- Fingerprint: only fingers registered in Android, and the setup is manual (`install-all.bat` does not install it). The sign-in screen can take about 10 seconds to appear after waking (seen on a Tiny11 build), and the Windows lock screen app has crashed there.
+- With a charger connected, the connection can drop and return every few seconds while charging does not work, and each time Windows turns the screen on. Unplugging stops it.
 - The GPU speed and voltage follow the load (305 to 587 MHz), but the GPU never switches off completely when idle.
 - Calls: the SIM must be in slot 1. Windows recordings use the top microphone; the bottom one is used for calls on the earpiece.
 - At the ear the screen turns black and ignores touches, but the display itself stays on, because long standby is still being tested.
-- Mobile data was tested with one operator on LTE (Indonesia, IPv4). 5G is shown as LTE. A SIM with a PIN is not tested.
+- Mobile data was tested with one operator on LTE (Indonesia, IPv4). 5G (non-standalone) is shown as 5G. A SIM with a PIN is not tested.
 - AV1 video is decoded by the CPU. There is no hardware encoding.
 - No TPM: it would have to run inside the phone's TrustZone, which only accepts firmware signed by Xiaomi, and Xiaomi's firmware has none.
 - Wireless charging gave at most 1.8 W in tests (6 V, 0.28 A), less than the phone uses with the screen on. Above that it stalled; a fix is being tested. More than about 4 W would need the protocol of the receiver chip, which is not done.
@@ -120,6 +122,7 @@ Everything in `Drivers/` is the exact set that runs on the phone (2026-12-31).
 | `Source/QualcommGPU` | GPU patches (list, patcher script), our display and power code, test programs |
 | `Source/SoC` | Patch and build scripts of the Qualcomm SoC drivers |
 | `Source/Audio`, `Battery`, `Bluetooth`, `Camera`, `Flash`, `Haptics`, `Infrared`, `Modem`, `NFC`, `Sensors`, `Touch` | Our own drivers |
+| `Source/Fingerprint` | Our own fingerprint driver and Windows Hello adapters, with its own build script and [instructions](Source/Fingerprint/README.md) |
 | `Source/CallWindow` | Our own app (not a driver): the call window with accept, mute, loudspeaker, keypad, hold and end call. Built on the phone with `build.cmd` |
 | `Source/Flashlight` | Our own app: flashlight with brightness. Built on the phone with `build.cmd` |
 | `Source/Remote` | Our own app: remote control for the infrared transmitter. Built on the phone with `build.cmd`; `pack.py` makes the list of remotes, `pack_ac.py` the air conditioners, `not-cc0.txt` names the files left out here |

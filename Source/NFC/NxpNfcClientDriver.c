@@ -72,7 +72,7 @@ void *memcpy(void *d, const void *s, size_t n)
 }
 
 #define LOG_FILE L"C:\\Windows\\Temp\\NxpNfcClientDriver.log"
-/* New file at every start; the first 60 lines and all errors. Packet types and lengths only, never what is on a tag */
+/* New file at every start; the first 60 lines, all errors and every power change. Packet types and lengths only, never what is on a tag */
 static void Log(PNFC_CTX c, const char *text, ULONG a, ULONG b)
 {
     static const char hex[] = "0123456789abcdef";
@@ -278,7 +278,7 @@ static NTSTATUS EvtD0Entry(WDFDEVICE dev, WDF_POWER_DEVICE_STATE from)
         Sleep(12);
     }
     c->Errors = 0;
-    Log(c, "chip on", (ULONG)st, 0);
+    Log(NULL, "chip on", (ULONG)st, 0);
     return st;
 }
 
@@ -287,7 +287,7 @@ static NTSTATUS EvtD0Ready(WDFDEVICE dev, WDF_POWER_DEVICE_STATE from)
     NFC_CX_HARDWARE_EVENT ev = {STATUS_SUCCESS, HostActionStart};
     UNREFERENCED_PARAMETER(from);
     NTSTATUS st = NfcCxHardwareEvent(dev, &ev);
-    Log(Ctx(dev), "start", (ULONG)st, 0);
+    Log(NULL, "start", (ULONG)st, 0);
     return st;
 }
 
@@ -296,7 +296,7 @@ static NTSTATUS EvtD0Leaving(WDFDEVICE dev, WDF_POWER_DEVICE_STATE to)
     NFC_CX_HARDWARE_EVENT ev = {STATUS_SUCCESS, HostActionStop};
     UNREFERENCED_PARAMETER(to);
     NTSTATUS st = NfcCxHardwareEvent(dev, &ev);
-    Log(Ctx(dev), "stop", (ULONG)st, 0);
+    Log(NULL, "stop", (ULONG)st, 0);
     return STATUS_SUCCESS;
 }
 
@@ -304,7 +304,7 @@ static NTSTATUS EvtD0Exit(WDFDEVICE dev, WDF_POWER_DEVICE_STATE to)
 {
     UNREFERENCED_PARAMETER(to);
     PinSet(Ctx(dev), PIN_ENABLE, FALSE);
-    Log(Ctx(dev), "chip off", 0, 0);
+    Log(NULL, "chip off", 0, 0);
     return STATUS_SUCCESS;
 }
 

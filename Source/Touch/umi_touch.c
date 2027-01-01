@@ -339,6 +339,12 @@ static ULONG TakeEvent(PTOUCH_CTX c, const UCHAR *ev, BOOLEAN *dirty)
     UCHAR id = (ev[1] >> 4) & 0x0Fu;
     if (id >= MAX_CONTACTS)
         return 0;
+    /* low nibble of byte 1 = touch type (1 finger, 2 glove, 4 palm ...). 0 = invalid, which Android's driver drops: the
+       panel sends such events from the top left corner while the fingerprint area is pressed, under the ID of the real
+       finger. */
+    if (!(ev[1] & 0x0Fu) && (ev[0] == 0x13u || ev[0] == 0x23u ||
+                             (ev[0] == 0x33u && ev[2] < 40u && !(ev[3]) && !(ev[4]))))
+        return 0;
     if (ev[0] == 0x13u || ev[0] == 0x23u) {
         BOOLEAN down = (c->ActiveMask & (1u << id)) == 0;
         USHORT x = (USHORT)(ev[2] | ((ev[3] & 0x0Fu) << 8)), y = (USHORT)((ev[3] >> 4) | (ev[4] << 4));
