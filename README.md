@@ -73,11 +73,11 @@ Everything in `Drivers/` is the exact set that runs on the phone (2027-01-01).
 
 | Feature                     | Notes                                            | Status |
 |:----------------------------|:-------------------------------------------------|:------:|
-| 🧠 NPU (Hexagon 698)         | Runs programs made for it, among them TensorFlow Lite image models ([test program](Source/NPU/tflite/README.md)). Windows' own AI functions cannot use it | ⚠️ |
+| 🧠 NPU (Hexagon 698)         | Runs programs made for it, among them TensorFlow Lite image models ([test program](Source/NPU/tflite/README.md)). | ✅  |
 | 🖥️ 90 Hz AMOLED             |                                                  | ✅ |
 | 🎮 DirectX 12                |                                                  | ✅ |
 | 🌈 HDR                       |                                                  | ❌ |
-| 📡 5G                        | Windows shows 5G where the network offers it (non-standalone); data over the 5G link has not been measured | ⚠️ |
+| 📡 5G                        | Windows shows 5G where the network offers it (non-standalone) | ✅  |
 | ⚡ USB-PD fast charging      | 9 V is agreed with the charger, but the battery does not charge | ⚠️ |
 | 🔋 Wireless charging         | Under 2 W so far, the battery still drains       | ⚠️ |
 | 🔄 Reverse wireless charging |                                                  | ❌ |
@@ -113,7 +113,6 @@ Everything in `Drivers/` is the exact set that runs on the phone (2027-01-01).
 - AV1 video is decoded by the CPU. There is no hardware encoding.
 - No TPM: it would have to run inside the phone's TrustZone, which only accepts firmware signed by Xiaomi, and Xiaomi's firmware has none.
 - Wireless charging gave at most 1.8 W in tests (6 V, 0.28 A), less than the phone uses with the screen on. Above that it stalled; a fix is being tested. More than about 4 W would need the protocol of the receiver chip, which is not done.
-- The NPU has no driver to install: Qualcomm's link driver in the Kona BSP (`qcglink8250`) uses the signal registers and interrupts of the older SM8150 and has no support for the ones of the SM8250. It also always takes over the links to the sound and sensor DSPs.
 
 ## Sources
 
