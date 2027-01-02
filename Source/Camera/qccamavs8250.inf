@@ -1,10 +1,10 @@
-; Main, ultrawide and front camera of the Xiaomi Mi 10. Our own AVStream driver, not made or supported by Qualcomm.
+; Main, ultrawide, front, macro and depth camera of the Xiaomi Mi 10. Our own AVStream driver, not made or supported by Qualcomm.
 [Version]
 Signature="$WINDOWS NT$"
 Class=Camera
 ClassGuid={ca3e7ab9-b4c3-4ae6-8251-579ef933890f}
 Provider=%Provider%
-DriverVer=12/31/2026,1.0.0.39
+DriverVer=01/01/2027,1.0.0.54
 CatalogFile=qccamavs8250.cat
 PnpLockdown=1
 
@@ -41,6 +41,12 @@ AddInterface=%KSCATEGORY_VIDEO_CAMERA%,%MainRef%,Main
 AddInterface=%KSCATEGORY_VIDEO%,%FrontRef%,Front
 AddInterface=%KSCATEGORY_CAPTURE%,%FrontRef%,Front
 AddInterface=%KSCATEGORY_VIDEO_CAMERA%,%FrontRef%,Front
+AddInterface=%KSCATEGORY_VIDEO%,%MacroRef%,Macro
+AddInterface=%KSCATEGORY_CAPTURE%,%MacroRef%,Macro
+AddInterface=%KSCATEGORY_VIDEO_CAMERA%,%MacroRef%,Macro
+AddInterface=%KSCATEGORY_VIDEO%,%DepthRef%,Depth
+AddInterface=%KSCATEGORY_CAPTURE%,%DepthRef%,Depth
+AddInterface=%KSCATEGORY_VIDEO_CAMERA%,%DepthRef%,Depth
 
 [Interface]
 AddReg=Interface.AddReg
@@ -68,6 +74,24 @@ AddProperty=Front.Location
 [Front.AddReg]
 HKR,,CLSID,,%Proxy.CLSID%
 HKR,,FriendlyName,,%NameFront%
+
+[Macro]
+AddReg=Macro.AddReg
+DelReg=Rotation.DelReg
+AddProperty=Back.Location
+
+[Macro.AddReg]
+HKR,,CLSID,,%Proxy.CLSID%
+HKR,,FriendlyName,,%NameMacro%
+
+[Depth]
+AddReg=Depth.AddReg
+DelReg=Rotation.DelReg
+AddProperty=Back.Location
+
+[Depth.AddReg]
+HKR,,CLSID,,%Proxy.CLSID%
+HKR,,FriendlyName,,%NameDepth%
 
 ; written by driver 1.0.0.25
 [Rotation.DelReg]
@@ -106,6 +130,8 @@ Device="Qualcomm(R) Spectra(TM) 480 ISP Camera AVStream Device"
 Name="QC Auxiliary Camera"
 NameFront="QC Front Camera"
 NameMain="QC Back Camera"
+NameMacro="QC Macro Camera"
+NameDepth="QC Depth Camera"
 Disk="Qualcomm Camera Driver"
 Proxy.CLSID="{17CCA71B-ECD7-11D0-B908-00A0C9223196}"
 KSCATEGORY_VIDEO="{6994AD05-93EF-11D0-A3CC-00A0C9223196}"
@@ -114,3 +140,5 @@ KSCATEGORY_VIDEO_CAMERA="{E5323777-F976-4F5B-9B55-B94699C46E44}"
 FilterRef="{5B0C8F2E-6F0B-4E0B-9C5D-8A1F3C7E2D11}"
 FrontRef="{5B0C8F2E-6F0B-4E0B-9C5D-8A1F3C7E2D12}"
 MainRef="{5B0C8F2E-6F0B-4E0B-9C5D-8A1F3C7E2D13}"
+MacroRef="{5B0C8F2E-6F0B-4E0B-9C5D-8A1F3C7E2D14}"
+DepthRef="{5B0C8F2E-6F0B-4E0B-9C5D-8A1F3C7E2D15}"

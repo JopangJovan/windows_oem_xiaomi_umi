@@ -12,6 +12,7 @@
 #define REG_FLUSH     0x2018u
 #define REG_SRC0      0x5014u
 #define REG_STRIDE    0x5024u
+#define REG_FORMAT    0x5030u
 #define REG_UNPACK    0x5034u
 #define IOVA_WIN_BASE 0x40000000u /* flip windows: WIN_CNT x 32 MB, 4 KB pages */
 #define WIN_SIZE      0x02000000u
@@ -145,6 +146,10 @@ static VOID DpuMmuOff(UMI_DPU *d)
 #define REG_UNPACK 0x5034u
 static ULONG g_Unpack;
 static volatile LONG g_Rgba;
+static volatile LONG g_Pq;  /* the picture to show is HDR10 (PQ, BT.2020) */
+static volatile LONG g_Ten; /* and it has 10 bits per colour */
+static LONG g_PqNow, g_TenNow;
+#include "hdr.h"
 
 static VOID DpuOrder(UMI_DPU *d)
 {
@@ -168,11 +173,23 @@ static VOID DpuOrder(UMI_DPU *d)
 
 static VOID DpuFlip(UMI_DPU *d, ULONG addr, ULONG stride)
 {
+    ULONG flush = 1;
     DpuOrder(d);
+    LONG pq = g_Pq, ten = g_Ten;
+    if (ten != g_TenNow) {
+        ULONG f = RegR(d->Mdss, REG_FORMAT);
+        RegW(d->Mdss, REG_FORMAT, ten ? f | (1u << 14) : f & ~(1u << 14)); /* 10 bits per colour */
+        g_TenNow = ten;
+    }
+    if (pq != g_PqNow) {
+        DspHdr(d->Mdss, pq != 0);
+        g_PqNow = pq;
+        flush |= FLUSH_DSPP;
+    }
     RegW(d->Mdss, REG_SRC0, addr);
     RegW(d->Mdss, REG_STRIDE, stride);
     __dsb(_ARM64_BARRIER_SY);
-    RegW(d->Mdss, REG_FLUSH, 1);
+    RegW(d->Mdss, REG_FLUSH, flush);
 }
 
 static __forceinline BOOLEAN DpuLatched(UMI_DPU *d)

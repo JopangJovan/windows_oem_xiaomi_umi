@@ -2,7 +2,7 @@
  * Raw frames to NV12, automatic exposure, white balance and focus. Included by qccamavs8250.c. One output pixel per 2x2
  * color cell: black level, lens shading, white balance, color matrix for the light's color temperature, tone curve
  * (matrices, shading grids and curves: the phone's own tuning files, tuning.h), noise reduction over time. Six threads
- * share a frame. Exposure: always 30 frames per second; shutter in steps of 10 ms against 50 Hz flicker, then ISO
+ * share a frame. Exposure: within a frame (30 or 60 per second), in dim light up to two (half the frame rate); shutter in steps of 10 ms against 50 Hz flicker, then ISO
  * (sensor gain), then digital gain.
  */
 #include "pixels.h"
@@ -13,7 +13,6 @@
 #define MAX_H 1080
 #define MAX_RAW 4880 /* widest sensor line, rounded up */
 #define LSC_N (MAX_W / 16 + 2) /* shading gain points, either way round */
-#define FRAME_US 33333u
 #define FLICKER_US 10000u /* light from 50 Hz mains */
 #define GAIN_1X 256u
 #define DIGITAL_MAX (8u * 256u)
@@ -54,6 +53,10 @@ struct isp {
     USHORT column[MAX_W];
     USHORT lsc[3][LSC_N][LSC_N]; /* Q10 gain every 16 output pixels */
     UCHAR previous[MAX_W * MAX_H * 3 / 2];
+    UCHAR plain[MAX_W * MAX_H * 3 / 2]; /* the frame before noise reduction */
+    ULONG pass;                         /* 0: raw to plain, 1: plain to the frame handed out */
+    int smooth_y, smooth_c;             /* thresholds of the noise reduction within a frame */
+    UCHAR scratch[MAX_W * MAX_H * 3 / 2]; /* a photo without preview: processed for exposure and color */
     struct band band[WORKERS];
 };
 
@@ -129,8 +132,7 @@ static void convert_lines(struct band *bd, ULONG first, ULONG last)
         ULONG by = (bin_h - crop_h) / 2 + y * crop_h / h;
         const UCHAR *top = raw_line(sn, p->raw, by * 2, stride, bd->rows[0]);
         const UCHAR *bottom = raw_line(sn, p->raw, by * 2 + 1, stride, bd->rows[1]);
-        UCHAR *line = p->out + (SIZE_T)y * w, *uv = p->out + (SIZE_T)w * h + (SIZE_T)(y / 2) * w;
-        UCHAR *old = p->previous + (SIZE_T)y * w, *old_uv = p->previous + (SIZE_T)w * h + (SIZE_T)(y / 2) * w;
+        UCHAR *line = p->plain + (SIZE_T)y * w, *uv = p->plain + (SIZE_T)w * h + (SIZE_T)(y / 2) * w;
         ULONG gy = y / 16, fy = y % 16;
         BOOLEAN middle_line = y - h / 3 < h / 3, weighted_line = y - h / 4 < h / 2;
         pixels_unpack(top, bd->unpacked[0], sn->width);
@@ -197,10 +199,26 @@ static void convert_lines(struct band *bd, ULONG first, ULONG last)
         }
         UCHAR *rgb[3] = {bd->rgb[0], bd->rgb[1], bd->rgb[2]};
         pixels_yuv(rgb, line, y & 1 ? NULL : uv, w, p->saturation);
-        /* noise reduction over time, without trails: see pixels_blend() */
-        pixels_blend(line, old, y & 1 ? NULL : uv, old_uv, w, p->have_previous, p->nr_limit, p->nr_new, p->nr_motion);
     }
     bd->s = s;
+}
+
+/* the second pass: noise reduction within the frame (pixels_smooth), then over time, without trails (pixels_blend) */
+static void clean_lines(struct isp *p, ULONG first, ULONG last)
+{
+    ULONG w = p->width, h = p->height;
+    for (ULONG y = first; y < last; y++) {
+        const UCHAR *in = p->plain + (SIZE_T)y * w;
+        UCHAR *line = p->out + (SIZE_T)y * w, *old = p->previous + (SIZE_T)y * w;
+        UCHAR *uv = NULL, *old_uv = p->previous + (SIZE_T)w * h + (SIZE_T)(y / 2) * w;
+        pixels_smooth(y ? in - w : in, in, y + 1 < h ? in + w : in, line, w, 1, 1, p->smooth_y);
+        if (!(y & 1)) {
+            const UCHAR *c = p->plain + (SIZE_T)w * h + (SIZE_T)(y / 2) * w;
+            uv = p->out + (SIZE_T)w * h + (SIZE_T)(y / 2) * w;
+            pixels_smooth(y ? c - w : c, c, y + 2 < h ? c + w : c, uv, w, 2, 2, p->smooth_c);
+        }
+        pixels_blend(line, old, uv, old_uv, w, p->have_previous, p->nr_limit, p->nr_new, p->nr_motion);
+    }
 }
 
 static void take_lines(struct band *bd)
@@ -210,7 +228,10 @@ static void take_lines(struct band *bd)
         ULONG first = (ULONG)(InterlockedExchangeAdd(&p->next_line, CHUNK));
         if (first >= p->height)
             break;
-        convert_lines(bd, first, min(first + CHUNK, p->height));
+        if (p->pass)
+            clean_lines(p, first, min(first + CHUNK, p->height));
+        else
+            convert_lines(bd, first, min(first + CHUNK, p->height));
     }
 }
 
@@ -228,10 +249,9 @@ static void band_thread(PVOID context)
     PsTerminateSystemThread(STATUS_SUCCESS);
 }
 
-static void convert(struct isp *p, const UCHAR *raw, UCHAR *out)
+static void run_pass(struct isp *p, ULONG pass)
 {
-    p->raw = raw;
-    p->out = out;
+    p->pass = pass;
     p->next_line = 0;
     ULONG running = 0;
     for (ULONG i = 0; i < WORKERS; i++)
@@ -244,6 +264,14 @@ static void convert(struct isp *p, const UCHAR *raw, UCHAR *out)
     for (ULONG i = 0; i < WORKERS; i++)
         if (p->band[i].thread)
             KeWaitForSingleObject(&p->band[i].done, Executive, KernelMode, FALSE, NULL);
+}
+
+static void convert(struct isp *p, const UCHAR *raw, UCHAR *out)
+{
+    p->raw = raw;
+    p->out = out;
+    run_pass(p, 0);
+    run_pass(p, 1); /* after all lines: it looks at the lines above and below */
     p->have_previous = TRUE;
 }
 
@@ -326,8 +354,12 @@ static void exposure_split(struct isp *p, ULONG *lines, ULONG *gain)
     ULONG64 us = p->total / GAIN_1X;
     if (us >= FLICKER_US) {
         us = us / FLICKER_US * FLICKER_US; /* whole flicker periods, the longest that fit a frame: lowest ISO */
-        if (us > 3 * FLICKER_US)
-            us = 3 * FLICKER_US;
+        ULONG most = 1000000 / sn->fps / FLICKER_US * FLICKER_US;
+        /* still more than 8x sensor gain with that: take up to two frame times for one picture */
+        if (sn->fps <= 30 && us > most && p->total / most > 8 * GAIN_1X) /* 60 fps keeps its rate */
+            most = 2000000 / sn->fps / FLICKER_US * FLICKER_US;
+        if (us > most)
+            us = most;
     }
     if (us < 60)
         us = 60;
@@ -339,13 +371,16 @@ static void exposure_split(struct isp *p, ULONG *lines, ULONG *gain)
         g = sn->max_gain;
     }
     p->digital = (ULONG)(digital > DIGITAL_MAX ? DIGITAL_MAX : digital);
-    ULONG l = (ULONG)(us * sn->frame_lines / FRAME_US);
-    *lines = l < 4 ? 4 : l > sn->frame_lines - 8 ? sn->frame_lines - 8 : l;
+    ULONG l = (ULONG)(us * sn->frame_lines * sn->fps / 1000000);
+    *lines = l < 4 ? 4 : l > 2 * sn->frame_lines - 8 ? 2 * sn->frame_lines - 8 : l;
     *gain = (ULONG)g;
     /* more noise reduction at high ISO */
     ULONG all = (ULONG)(g * p->digital / 256) / GAIN_1X;
-    p->nr_limit = all <= 2 ? 6 : all <= 8 ? 10 : all <= 32 ? 18 : 26;
-    p->nr_new = all <= 2 ? 192 : all <= 8 ? 144 : all <= 32 ? 112 : 96;
+    /* the limits must be above the grain itself, or noisy pixels count as moving and are never averaged */
+    p->nr_limit = all <= 2 ? 10 : all <= 8 ? 18 : all <= 32 ? 30 : 44;
+    p->nr_new = all <= 2 ? 176 : all <= 8 ? 112 : all <= 32 ? 80 : 64;
+    p->smooth_y = all <= 2 ? 0 : all <= 8 ? 9 : all <= 32 ? 18 : 28;
+    p->smooth_c = all <= 2 ? 8 : all <= 8 ? 16 : all <= 32 ? 28 : 40;
     p->nr_motion = all <= 2 ? 2 : all <= 8 ? 2 : all <= 32 ? 3 : 4;
     p->saturation = all <= 4 ? 272 : all >= 64 ? 128 : 272 - (all - 4) * (272 - 128) / 60;
 }

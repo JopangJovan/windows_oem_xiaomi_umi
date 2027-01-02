@@ -2,12 +2,16 @@
  * Cameras of the Xiaomi Mi 10 for Windows: an AVStream capture device with three filters, main, ultrawide and front. Our own
  * driver, not made or supported by Qualcomm. The raw frames of the sensor are turned into NV12 here: 2x2 cells to one
  * pixel, not mirrored or turned (the Camera app does that for the screen); the picture processing is in isp.h.
+ * The rear cameras have a second, still photo pin; for a photo with flash the two LEDs are lit through our flash
+ * driver (a Windows lamp) until the exposure has settled.
  */
 #include <ntddk.h>
 #include <windef.h>
 #include <ntstrsafe.h>
 #include <ks.h>
 #include <ksmedia.h>
+#include <initguid.h>
+#include <lamp.h>
 #define RESHUB_USE_HELPER_ROUTINES
 #include <reshub.h>
 #include "camhw.h"
@@ -21,6 +25,13 @@ struct device {
     KEVENT stop;
     PKSPIN pin;
     ULONG width, height;
+    KMUTEX lock;                /* the still pin against the capture thread */
+    PKSPIN still;
+    BOOLEAN video_run, still_run; /* either pin runs the capture; neither changes while the thread does */
+    ULONG still_width, still_height, shot, shot_wait;
+    volatile LONG trigger;
+    ULONGLONG flash;            /* KSCAMERA_EXTENDEDPROP_FLASH_* chosen by the app */
+    HANDLE lamp;                /* open while the LEDs are lit */
     struct isp *isp;
     ULONG frames, kelvin, level;
     /* focus (main camera): contrast of the middle of the picture, climbed from the lens's position to the peak */
@@ -218,24 +229,26 @@ static void control(struct device *d)
     if (diff * 12 < p->total)
         return;
     p->total = wanted > p->total * 2 || wanted < p->total / 2 ? wanted : (p->total + wanted) / 2;
-    ULONG64 most = 30000ull * d->hw.sn->max_gain * DIGITAL_MAX / 256, least = 60ull * GAIN_1X;
+    ULONG64 most = (d->hw.sn->fps <= 30 ? 2000000 : 1000000) / d->hw.sn->fps / FLICKER_US * FLICKER_US * (ULONG64)d->hw.sn->max_gain * DIGITAL_MAX / 256, least = 60ull * GAIN_1X;
     p->total = p->total > most ? most : p->total < least ? least : p->total;
     ULONG lines, gain;
     exposure_split(p, &lines, &gain);
     if (lines != d->hw.exposure || gain != d->hw.gain) {
         d->hw.exposure = lines;
         d->hw.gain = gain;
+        d->hw.vts = max(d->hw.sn->frame_lines, lines + 8); /* a longer frame for a longer exposure */
         hw_exposure_group(&d->hw);
     }
 }
 
 /* --- frames to the reader --- */
-static void deliver(struct device *d, const UCHAR *raw, LONGLONG *busy)
+static BOOLEAN deliver(struct device *d, PKSPIN pin, const UCHAR *raw, LONGLONG *busy)
 {
-    ULONG size = d->width * d->height * 3 / 2;
-    PKSSTREAM_POINTER p = KsPinGetLeadingEdgeStreamPointer(d->pin, KSSTREAM_POINTER_STATE_LOCKED);
+    ULONG size = d->isp->width * d->isp->height * 3 / 2;
+    BOOLEAN done = FALSE;
+    PKSSTREAM_POINTER p = KsPinGetLeadingEdgeStreamPointer(pin, KSSTREAM_POINTER_STATE_LOCKED);
     if (!p)
-        return; /* nobody waiting for a frame */
+        return FALSE; /* nobody waiting for a frame */
     if (p->OffsetOut.Data && p->OffsetOut.Remaining >= size) {
         LONGLONG start = KeQueryPerformanceCounter(NULL).QuadPart;
         convert(d->isp, raw, (UCHAR *)p->OffsetOut.Data);
@@ -246,10 +259,107 @@ static void deliver(struct device *d, const UCHAR *raw, LONGLONG *busy)
         h->PresentationTime.Time = (LONGLONG)((now.QuadPart / freq.QuadPart) * 10000000 +
                                               (now.QuadPart % freq.QuadPart) * 10000000 / freq.QuadPart);
         h->PresentationTime.Numerator = h->PresentationTime.Denominator = 1;
-        h->Duration = 333333;
+        h->Duration = 10000000 / d->hw.sn->fps;
         h->OptionsFlags |= KSSTREAM_HEADER_OPTIONSF_TIMEVALID | KSSTREAM_HEADER_OPTIONSF_DURATIONVALID;
+        done = TRUE;
     }
     KsStreamPointerUnlock(p, TRUE);
+    return done;
+}
+
+/* --- photo flash: the lamp of our flash driver (one user at a time; if the flashlight has it, no flash) --- */
+static HANDLE lamp_on(void)
+{
+    PWSTR list = NULL;
+    HANDLE h = NULL;
+    if (!NT_SUCCESS(IoGetDeviceInterfaces(&GUID_DEVINTERFACE_LAMP, NULL, 0, &list)) || !list)
+        return NULL;
+    if (list[0]) {
+        UNICODE_STRING name;
+        OBJECT_ATTRIBUTES oa;
+        IO_STATUS_BLOCK io;
+        RtlInitUnicodeString(&name, list);
+        InitializeObjectAttributes(&oa, &name, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
+        NTSTATUS st = ZwCreateFile(&h, FILE_GENERIC_READ | FILE_GENERIC_WRITE, &oa, &io, NULL, 0, 0, FILE_OPEN,
+                                   FILE_SYNCHRONOUS_IO_NONALERT, NULL, 0);
+        if (NT_SUCCESS(st)) {
+            LAMP_INTENSITY_WHITE full = {100};
+            BOOLEAN on = TRUE;
+            ZwDeviceIoControlFile(h, NULL, NULL, NULL, &io, IOCTL_LAMP_SET_INTENSITY_WHITE, &full, sizeof(full), NULL, 0);
+            st = ZwDeviceIoControlFile(h, NULL, NULL, NULL, &io, IOCTL_LAMP_SET_EMITTING_LIGHT, &on, sizeof(on), NULL, 0);
+            if (!NT_SUCCESS(st)) {
+                ZwClose(h);
+                h = NULL;
+            }
+        } else {
+            h = NULL;
+        }
+        if (!h)
+            Log("flash: no lamp %08x", st);
+    }
+    ExFreePool(list);
+    return h;
+}
+
+static void lamp_off(struct device *d)
+{
+    if (!d->lamp)
+        return;
+    BOOLEAN off = FALSE;
+    IO_STATUS_BLOCK io;
+    ZwDeviceIoControlFile(d->lamp, NULL, NULL, NULL, &io, IOCTL_LAMP_SET_EMITTING_LIGHT, &off, sizeof(off), NULL, 0);
+    ZwClose(d->lamp);
+    d->lamp = NULL;
+}
+
+#define SHOT_TIMEOUT 60u /* frames */
+
+/* after a trigger: light the LEDs if wanted, let the exposure follow, then give one frame to the still pin */
+static void still_photo(struct device *d, const UCHAR *raw, LONGLONG *busy)
+{
+    /* a photo without preview starts the sensor: give exposure and white balance time first */
+    if (d->frames >= 15 && InterlockedExchange(&d->trigger, 0) && !d->shot) {
+        BOOLEAN dark = d->level < 60 || d->isp->total > 30000ull * 6 * GAIN_1X;
+        BOOLEAN flash = (d->flash & KSCAMERA_EXTENDEDPROP_FLASH_ON) || ((d->flash & KSCAMERA_EXTENDEDPROP_FLASH_AUTO) && dark);
+        if (flash)
+            d->lamp = lamp_on();
+        d->shot = 1;
+        d->shot_wait = d->lamp ? 18 : 0;
+        Log("photo: flash %llx, %s, lamp %s", d->flash, dark ? "dark" : "bright", d->lamp ? "on" : "off");
+    }
+    if (!d->shot)
+        return;
+    d->shot++;
+    if (d->shot_wait) {
+        d->shot_wait--;
+        return;
+    }
+    if (d->focusing && d->shot < SHOT_TIMEOUT - 5)
+        return; /* the lens is still looking for the sharpest position */
+    KeWaitForSingleObject(&d->lock, Executive, KernelMode, FALSE, NULL);
+    BOOLEAN done = FALSE;
+    if (d->still && d->still_run) {
+        struct isp *p = d->isp;
+        ULONG w = p->width, h = p->height;
+        BOOLEAN other = d->still_width != w || d->still_height != h;
+        if (other) {
+            p->width = d->still_width;
+            p->height = d->still_height;
+            isp_layout(p);
+        }
+        done = deliver(d, d->still, raw, busy);
+        if (other) {
+            p->width = w;
+            p->height = h;
+            isp_layout(p);
+        }
+    }
+    KeReleaseMutex(&d->lock, FALSE);
+    if (done || d->shot > SHOT_TIMEOUT) {
+        Log("photo: %s", done ? "taken" : "no buffer");
+        d->shot = 0;
+        lamp_off(d);
+    }
 }
 
 static void capture_thread(PVOID context)
@@ -257,11 +367,12 @@ static void capture_thread(PVOID context)
     struct device *d = context;
     ULONG writing = 0, delivered = 0;
     LogOpen();
-    Log("stream %s %ux%u", d->hw.sn->name, d->width, d->height);
+    Log("stream %s %ux%u%s", d->hw.sn->name, d->video_run ? d->width : d->still_width,
+        d->video_run ? d->height : d->still_height, d->video_run ? "" : " (photo only)");
     ExSetTimerResolution(10000, TRUE);
-    isp_start(d->isp, d->hw.sn, d->width, d->height);
+    isp_start(d->isp, d->hw.sn, d->video_run ? d->width : d->still_width, d->video_run ? d->height : d->still_height);
     exposure_split(d->isp, &d->hw.exposure, &d->hw.gain);
-    d->hw.vts = d->hw.sn->frame_lines;
+    d->hw.vts = max(d->hw.sn->frame_lines, d->hw.exposure + 8);
     d->frames = 0;
     LONGLONG busy = 0, began = 0, frequency;
     KeQueryPerformanceCounter((PLARGE_INTEGER)&frequency);
@@ -282,7 +393,11 @@ static void capture_thread(PVOID context)
                 break;
             ULONG done = writing; /* the writer has moved on to the other buffer */
             writing ^= 1;
-            deliver(d, d->hw.buf[done], &busy);
+            if (d->video_run)
+                deliver(d, d->pin, d->hw.buf[done], &busy);
+            else
+                convert(d->isp, d->hw.buf[done], d->isp->scratch);
+            still_photo(d, d->hw.buf[done], &busy);
             control(d);
             autofocus(d);
             if (!delivered)
@@ -293,6 +408,9 @@ static void capture_thread(PVOID context)
                     (ULONG)(busy * 1000000 / frequency / delivered), d->hw.exposure, d->hw.gain, d->isp->digital, d->level,
                     d->isp->wb_r, d->isp->wb_b, d->kelvin);
         }
+        lamp_off(d);
+        d->shot = 0;
+        d->trigger = 0;
         hw_stop(&d->hw);
     }
     isp_end(d->isp);
@@ -342,26 +460,32 @@ static NTSTATUS stream_start(struct device *d)
 #define FORMAT_NV12 0x3231564E
 #define GUID_NV12 {FORMAT_NV12, 0x0000, 0x0010, {0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71}}
 
-#define VIDEO_RANGE(W, H)                                                                                              \
+#define VIDEO_RANGE(W, H, FPS)                                                                                             \
     {                                                                                                                  \
         {sizeof(KS_DATARANGE_VIDEO), 0, (W) * (H) * 3 / 2, 0, {STATIC_KSDATAFORMAT_TYPE_VIDEO}, GUID_NV12,            \
          {STATIC_KSDATAFORMAT_SPECIFIER_VIDEOINFO}},                                                                   \
         TRUE, FALSE, 0, 0,                                                                                             \
         {{STATIC_KSDATAFORMAT_SPECIFIER_VIDEOINFO}, 0, {(W), (H)}, {(W), (H)}, {(W), (H)}, 0, 0, 0, 0,                 \
-         {(W), (H)}, {(W), (H)}, 0, 0, 0, 0, 0, 0, 333333, 333333, (W) * (H) * 12 * 30, (W) * (H) * 12 * 30},                \
-        {{0, 0, 0, 0}, {0, 0, 0, 0}, (W) * (H) * 12 * 30, 0, 333333,                                                   \
+         {(W), (H)}, {(W), (H)}, 0, 0, 0, 0, 0, 0, 10000000 / (FPS), 10000000 / (FPS), (W) * (H) * 12 * (FPS), (W) * (H) * 12 * (FPS)},                \
+        {{0, 0, 0, 0}, {0, 0, 0, 0}, (W) * (H) * 12 * (FPS), 0, 10000000 / (FPS),                                                   \
          {sizeof(KS_BITMAPINFOHEADER), (W), (H), 1, 12, FORMAT_NV12, (W) * (H) * 3 / 2, 0, 0, 0, 0}}                   \
     }
 
-static const KS_DATARANGE_VIDEO range_1080 = VIDEO_RANGE(1920, 1080);
-static const KS_DATARANGE_VIDEO range_720 = VIDEO_RANGE(1280, 720);
+static const KS_DATARANGE_VIDEO range_1080 = VIDEO_RANGE(1920, 1080, 30);
+static const KS_DATARANGE_VIDEO range_720 = VIDEO_RANGE(1280, 720, 30);
+static const KS_DATARANGE_VIDEO range_1080_60 = VIDEO_RANGE(1920, 1080, 60);
+static const KS_DATARANGE_VIDEO range_720_60 = VIDEO_RANGE(1280, 720, 60);
 static const PKSDATARANGE ranges[] = {(PKSDATARANGE)&range_1080, (PKSDATARANGE)&range_720};
-static const PKSDATARANGE ranges_front[] = {(PKSDATARANGE)&range_720}; /* the sensor mode has 1296x970 color cells */
+/* the ultrawide's binned mode (1052x592 color cells at 16:9) also runs at 60; 1080p from it is scaled up */
+static const PKSDATARANGE ranges_uw[] = {(PKSDATARANGE)&range_1080, (PKSDATARANGE)&range_720,
+                                         (PKSDATARANGE)&range_1080_60, (PKSDATARANGE)&range_720_60};
+/* the front sensor mode has 1296x970 color cells: its 1080p is scaled up */
+static const PKSDATARANGE ranges_front[] = {(PKSDATARANGE)&range_720, (PKSDATARANGE)&range_1080};
 
 static const KS_DATARANGE_VIDEO *find_range(LONG width, LONG height)
 {
-    for (ULONG i = 0; i < SIZEOF_ARRAY(ranges); i++) {
-        const KS_DATARANGE_VIDEO *r = (const KS_DATARANGE_VIDEO *)ranges[i];
+    for (ULONG i = 0; i < SIZEOF_ARRAY(ranges_uw); i++) {
+        const KS_DATARANGE_VIDEO *r = (const KS_DATARANGE_VIDEO *)ranges_uw[i];
         if (r->VideoInfoHeader.bmiHeader.biWidth == width && r->VideoInfoHeader.bmiHeader.biHeight == height)
             return r;
     }
@@ -378,7 +502,8 @@ static NTSTATUS intersect(PVOID filter, PIRP irp, PKSP_PIN pin, PKSDATARANGE cal
     if (caller->FormatSize < sizeof(KS_DATARANGE_VIDEO))
         return STATUS_NO_MATCH;
     if (theirs->VideoInfoHeader.bmiHeader.biWidth != mine->VideoInfoHeader.bmiHeader.biWidth ||
-        theirs->VideoInfoHeader.bmiHeader.biHeight != mine->VideoInfoHeader.bmiHeader.biHeight)
+        theirs->VideoInfoHeader.bmiHeader.biHeight != mine->VideoInfoHeader.bmiHeader.biHeight ||
+        theirs->VideoInfoHeader.AvgTimePerFrame != mine->VideoInfoHeader.AvgTimePerFrame)
         return STATUS_NO_MATCH;
     ULONG need = sizeof(KS_DATAFORMAT_VIDEOINFOHEADER);
     *used = need;
@@ -393,11 +518,131 @@ static NTSTATUS intersect(PVOID filter, PIRP irp, PKSP_PIN pin, PKSDATARANGE cal
     return STATUS_SUCCESS;
 }
 
+static const PKSDATARANGE ranges_still[] = {(PKSDATARANGE)&range_1080, (PKSDATARANGE)&range_720};
+
+/* --- flash and photo trigger (properties of the rear filters) --- */
+#define PIN_STILL 1u
+
+struct extended {
+    KSCAMERA_EXTENDEDPROP_HEADER h;
+    KSCAMERA_EXTENDEDPROP_VALUE v;
+};
+#define FLASH_CAPS (KSCAMERA_EXTENDEDPROP_FLASH_ON | KSCAMERA_EXTENDEDPROP_FLASH_AUTO)
+
+static struct device *irp_device(PIRP irp)
+{
+    PKSFILTER f = KsGetFilterFromIrp(irp);
+    return f ? KsFilterGetDevice(f)->Context : NULL;
+}
+
+static NTSTATUS flash_get(PIRP irp, PKSIDENTIFIER property, PVOID data)
+{
+    UNREFERENCED_PARAMETER(property);
+    struct device *d = irp_device(irp);
+    struct extended *e = data;
+    if (!d)
+        return STATUS_INVALID_DEVICE_REQUEST;
+    /* the camera service asks for the size first, which the kernel streaming code leaves to us */
+    ULONG room = IoGetCurrentIrpStackLocation(irp)->Parameters.DeviceIoControl.OutputBufferLength;
+    if (room < sizeof(*e)) {
+        irp->IoStatus.Information = sizeof(*e);
+        return room ? STATUS_BUFFER_TOO_SMALL : STATUS_BUFFER_OVERFLOW;
+    }
+    RtlZeroMemory(e, sizeof(*e));
+    e->h.Version = 1;
+    e->h.PinId = KSCAMERA_EXTENDEDPROP_FILTERSCOPE;
+    e->h.Size = sizeof(*e);
+    e->h.Flags = d->flash;
+    e->h.Capability = FLASH_CAPS;
+    irp->IoStatus.Information = sizeof(*e);
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS flash_set(PIRP irp, PKSIDENTIFIER property, PVOID data)
+{
+    UNREFERENCED_PARAMETER(property);
+    struct device *d = irp_device(irp);
+    const struct extended *e = data;
+    if (!d || IoGetCurrentIrpStackLocation(irp)->Parameters.DeviceIoControl.OutputBufferLength < sizeof(*e) ||
+        (e->h.Flags & ~(ULONGLONG)FLASH_CAPS))
+        return STATUS_INVALID_PARAMETER;
+    d->flash = e->h.Flags;
+    return STATUS_SUCCESS;
+}
+
+#define PHOTO_CAPS (KS_VideoControlFlag_ExternalTriggerEnable | KS_VideoControlFlag_Trigger)
+
+static NTSTATUS photo_caps(PIRP irp, PKSIDENTIFIER property, PVOID data)
+{
+    const KSPROPERTY_VIDEOCONTROL_CAPS_S *in = (const void *)property;
+    KSPROPERTY_VIDEOCONTROL_CAPS_S *out = data;
+    ULONG pin = in->StreamIndex;
+    out->StreamIndex = pin;
+    out->VideoControlCaps = pin == PIN_STILL ? PHOTO_CAPS : 0;
+    irp->IoStatus.Information = sizeof(*out);
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS photo_mode_get(PIRP irp, PKSIDENTIFIER property, PVOID data)
+{
+    const KSPROPERTY_VIDEOCONTROL_MODE_S *in = (const void *)property;
+    KSPROPERTY_VIDEOCONTROL_MODE_S *out = data;
+    ULONG pin = in->StreamIndex;
+    out->StreamIndex = pin;
+    out->Mode = 0;
+    irp->IoStatus.Information = sizeof(*out);
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS photo_mode_set(PIRP irp, PKSIDENTIFIER property, PVOID data)
+{
+    UNREFERENCED_PARAMETER(data);
+    const KSPROPERTY_VIDEOCONTROL_MODE_S *in = (const void *)property;
+    struct device *d = irp_device(irp);
+    if (!d || in->StreamIndex != PIN_STILL)
+        return STATUS_INVALID_PARAMETER;
+    if (in->Mode & KS_VideoControlFlag_Trigger)
+        InterlockedExchange(&d->trigger, 1);
+    return STATUS_SUCCESS;
+}
+
+static const KSPROPERTY_ITEM flash_items[] = {{
+    .PropertyId = KSPROPERTY_CAMERACONTROL_EXTENDED_FLASHMODE,
+    .GetPropertyHandler = flash_get, .SetPropertyHandler = flash_set,
+    .MinProperty = sizeof(KSPROPERTY),
+}};
+static const KSPROPERTY_ITEM photo_items[] = {
+    {.PropertyId = KSPROPERTY_VIDEOCONTROL_CAPS, .GetPropertyHandler = photo_caps,
+     .MinProperty = sizeof(KSPROPERTY_VIDEOCONTROL_CAPS_S), .MinData = sizeof(KSPROPERTY_VIDEOCONTROL_CAPS_S)},
+    {.PropertyId = KSPROPERTY_VIDEOCONTROL_MODE, .GetPropertyHandler = photo_mode_get, .SetPropertyHandler = photo_mode_set,
+     .MinProperty = sizeof(KSPROPERTY_VIDEOCONTROL_MODE_S), .MinData = sizeof(KSPROPERTY_VIDEOCONTROL_MODE_S)},
+};
+static const GUID extended_set = {STATIC_KSPROPERTYSETID_ExtendedCameraControl};
+static const GUID videocontrol_set = {STATIC_PROPSETID_VIDCAP_VIDEOCONTROL};
+static const KSPROPERTY_SET rear_sets[] = {
+    {&extended_set, SIZEOF_ARRAY(flash_items), flash_items, 0, NULL},
+    {&videocontrol_set, SIZEOF_ARRAY(photo_items), photo_items, 0, NULL},
+};
+DEFINE_KSAUTOMATION_TABLE(rear_automation){DEFINE_KSAUTOMATION_PROPERTIES(rear_sets), DEFINE_KSAUTOMATION_METHODS_NULL,
+                                           DEFINE_KSAUTOMATION_EVENTS_NULL};
+
 /* --- pin --- */
 /* the reference strings of the two filters (the same in the INF): {5B0C8F2E-...2D11} ultrawide, ...2D12 front */
 static const GUID filter_name = {0x5b0c8f2e, 0x6f0b, 0x4e0b, {0x9c, 0x5d, 0x8a, 0x1f, 0x3c, 0x7e, 0x2d, 0x11}};
 static const GUID front_name = {0x5b0c8f2e, 0x6f0b, 0x4e0b, {0x9c, 0x5d, 0x8a, 0x1f, 0x3c, 0x7e, 0x2d, 0x12}};
 static const GUID main_name = {0x5b0c8f2e, 0x6f0b, 0x4e0b, {0x9c, 0x5d, 0x8a, 0x1f, 0x3c, 0x7e, 0x2d, 0x13}};
+static const GUID macro_name = {0x5b0c8f2e, 0x6f0b, 0x4e0b, {0x9c, 0x5d, 0x8a, 0x1f, 0x3c, 0x7e, 0x2d, 0x14}};
+static const GUID depth_name = {0x5b0c8f2e, 0x6f0b, 0x4e0b, {0x9c, 0x5d, 0x8a, 0x1f, 0x3c, 0x7e, 0x2d, 0x15}};
+
+/* one capture thread for both pins, restarted when the video pin comes or goes (the picture size may change) */
+static NTSTATUS stream_update(struct device *d, BOOLEAN video, BOOLEAN still)
+{
+    if (video != d->video_run || !(video || still))
+        stream_stop(d);
+    d->video_run = video;
+    d->still_run = still;
+    return video || still ? stream_start(d) : STATUS_SUCCESS;
+}
 
 static NTSTATUS pin_create(PKSPIN pin, PIRP irp)
 {
@@ -407,11 +652,26 @@ static NTSTATUS pin_create(PKSPIN pin, PIRP irp)
     if (!f || f->DataFormat.FormatSize < sizeof(*f) ||
         !find_range(f->VideoInfoHeader.bmiHeader.biWidth, f->VideoInfoHeader.bmiHeader.biHeight))
         return STATUS_INVALID_PARAMETER;
+    if (pin->Id == PIN_STILL) {
+        if (d->still)
+            return STATUS_DEVICE_BUSY;
+        KeWaitForSingleObject(&d->lock, Executive, KernelMode, FALSE, NULL);
+        d->still = pin;
+        d->still_run = FALSE;
+        d->still_width = f->VideoInfoHeader.bmiHeader.biWidth;
+        d->still_height = f->VideoInfoHeader.bmiHeader.biHeight;
+        if (!d->pin)
+            d->hw.sn = IsEqualGUID(KsPinGetParentFilter(pin)->Descriptor->ReferenceGuid, &main_name) ? &sensor_main : &sensor_uw;
+        KeReleaseMutex(&d->lock, FALSE);
+        pin->Context = d;
+        return STATUS_SUCCESS;
+    }
     if (d->pin)
         return STATUS_DEVICE_BUSY;
     d->pin = pin;
     const GUID *filter = KsPinGetParentFilter(pin)->Descriptor->ReferenceGuid;
-    d->hw.sn = IsEqualGUID(filter, &front_name) ? &sensor_front : IsEqualGUID(filter, &main_name) ? &sensor_main : &sensor_uw;
+    d->hw.sn = IsEqualGUID(filter, &macro_name) ? &sensor_macro : IsEqualGUID(filter, &depth_name) ? &sensor_depth :
+               IsEqualGUID(filter, &front_name) ? &sensor_front : IsEqualGUID(filter, &main_name) ? &sensor_main : f->VideoInfoHeader.AvgTimePerFrame < 250000 ? &sensor_uw60 : &sensor_uw;
     d->width = f->VideoInfoHeader.bmiHeader.biWidth;
     d->height = f->VideoInfoHeader.bmiHeader.biHeight;
     pin->Context = d;
@@ -422,8 +682,14 @@ static NTSTATUS pin_close(PKSPIN pin, PIRP irp)
 {
     struct device *d = pin->Context;
     UNREFERENCED_PARAMETER(irp);
+    if (d && d->still == pin) {
+        stream_update(d, d->video_run, FALSE);
+        KeWaitForSingleObject(&d->lock, Executive, KernelMode, FALSE, NULL);
+        d->still = NULL;
+        KeReleaseMutex(&d->lock, FALSE);
+    }
     if (d && d->pin == pin) {
-        stream_stop(d);
+        stream_update(d, FALSE, d->still_run);
         d->pin = NULL;
     }
     return STATUS_SUCCESS;
@@ -438,11 +704,10 @@ static NTSTATUS pin_process(PKSPIN pin)
 static NTSTATUS pin_set_state(PKSPIN pin, KSSTATE to, KSSTATE from)
 {
     struct device *d = pin->Context;
-    if (to == KSSTATE_RUN)
-        return stream_start(d);
-    if (from == KSSTATE_RUN)
-        stream_stop(d);
-    return STATUS_SUCCESS;
+    UNREFERENCED_PARAMETER(from);
+    if (pin->Id == PIN_STILL)
+        return stream_update(d, d->video_run, to == KSSTATE_RUN);
+    return stream_update(d, to == KSSTATE_RUN, d->still_run);
 }
 
 static const KSPIN_DISPATCH pin_dispatch = {
@@ -457,6 +722,7 @@ DECLARE_SIMPLE_FRAMING_EX(framing, STATIC_KSMEMORY_TYPE_KERNEL_NONPAGED,
                           1280 * 720 * 3 / 2, 1920 * 1080 * 3 / 2);
 
 static const GUID capture_pin_name = {STATIC_PINNAME_VIDEO_CAPTURE};
+static const GUID still_pin_name = {STATIC_PINNAME_IMAGE};
 
 static const KSPIN_DESCRIPTOR_EX pins[] = {{
     .Dispatch = &pin_dispatch,
@@ -470,7 +736,54 @@ static const KSPIN_DESCRIPTOR_EX pins[] = {{
     },
     .Flags = KSPIN_FLAG_DO_NOT_INITIATE_PROCESSING,
     .InstancesPossible = 1,
-    .InstancesNecessary = 1,
+    .InstancesNecessary = 0,
+    .AllocatorFraming = &framing,
+    .IntersectHandler = intersect,
+}, {
+    .Dispatch = &pin_dispatch,
+    .PinDescriptor = {
+        .DataRangesCount = SIZEOF_ARRAY(ranges_still),
+        .DataRanges = ranges_still,
+        .DataFlow = KSPIN_DATAFLOW_OUT,
+        .Communication = KSPIN_COMMUNICATION_BOTH,
+        .Category = &still_pin_name,
+        .Name = &still_pin_name,
+    },
+    .Flags = KSPIN_FLAG_DO_NOT_INITIATE_PROCESSING,
+    .InstancesPossible = 1,
+    .InstancesNecessary = 0,
+    .AllocatorFraming = &framing,
+    .IntersectHandler = intersect,
+}};
+
+static const KSPIN_DESCRIPTOR_EX pins_uw[] = {{
+    .Dispatch = &pin_dispatch,
+    .PinDescriptor = {
+        .DataRangesCount = SIZEOF_ARRAY(ranges_uw),
+        .DataRanges = ranges_uw,
+        .DataFlow = KSPIN_DATAFLOW_OUT,
+        .Communication = KSPIN_COMMUNICATION_BOTH,
+        .Category = &capture_pin_name,
+        .Name = &capture_pin_name,
+    },
+    .Flags = KSPIN_FLAG_DO_NOT_INITIATE_PROCESSING,
+    .InstancesPossible = 1,
+    .InstancesNecessary = 0,
+    .AllocatorFraming = &framing,
+    .IntersectHandler = intersect,
+}, {
+    .Dispatch = &pin_dispatch,
+    .PinDescriptor = {
+        .DataRangesCount = SIZEOF_ARRAY(ranges_still),
+        .DataRanges = ranges_still,
+        .DataFlow = KSPIN_DATAFLOW_OUT,
+        .Communication = KSPIN_COMMUNICATION_BOTH,
+        .Category = &still_pin_name,
+        .Name = &still_pin_name,
+    },
+    .Flags = KSPIN_FLAG_DO_NOT_INITIATE_PROCESSING,
+    .InstancesPossible = 1,
+    .InstancesNecessary = 0,
     .AllocatorFraming = &framing,
     .IntersectHandler = intersect,
 }};
@@ -487,7 +800,7 @@ static const KSPIN_DESCRIPTOR_EX pins_front[] = {{
     },
     .Flags = KSPIN_FLAG_DO_NOT_INITIATE_PROCESSING,
     .InstancesPossible = 1,
-    .InstancesNecessary = 1,
+    .InstancesNecessary = 0,
     .AllocatorFraming = &framing,
     .IntersectHandler = intersect,
 }};
@@ -501,9 +814,10 @@ static const GUID categories[] = {
 static const KSFILTER_DESCRIPTOR filter = {
     .Version = KSFILTER_DESCRIPTOR_VERSION,
     .ReferenceGuid = &filter_name,
-    .PinDescriptorsCount = SIZEOF_ARRAY(pins),
+    .AutomationTable = &rear_automation,
+    .PinDescriptorsCount = SIZEOF_ARRAY(pins_uw),
     .PinDescriptorSize = sizeof(KSPIN_DESCRIPTOR_EX),
-    .PinDescriptors = pins,
+    .PinDescriptors = pins_uw,
     .CategoriesCount = SIZEOF_ARRAY(categories),
     .Categories = categories,
 };
@@ -517,10 +831,29 @@ static const KSFILTER_DESCRIPTOR filter_front = {
     .CategoriesCount = SIZEOF_ARRAY(categories),
     .Categories = categories,
 };
+static const KSFILTER_DESCRIPTOR filter_depth = {
+    .Version = KSFILTER_DESCRIPTOR_VERSION,
+    .ReferenceGuid = &depth_name,
+    .PinDescriptorsCount = SIZEOF_ARRAY(pins_front),
+    .PinDescriptorSize = sizeof(KSPIN_DESCRIPTOR_EX),
+    .PinDescriptors = pins_front,
+    .CategoriesCount = SIZEOF_ARRAY(categories),
+    .Categories = categories,
+};
+static const KSFILTER_DESCRIPTOR filter_macro = {
+    .Version = KSFILTER_DESCRIPTOR_VERSION,
+    .ReferenceGuid = &macro_name,
+    .PinDescriptorsCount = SIZEOF_ARRAY(pins_front),
+    .PinDescriptorSize = sizeof(KSPIN_DESCRIPTOR_EX),
+    .PinDescriptors = pins_front,
+    .CategoriesCount = SIZEOF_ARRAY(categories),
+    .Categories = categories,
+};
 
 static const KSFILTER_DESCRIPTOR filter_main = {
     .Version = KSFILTER_DESCRIPTOR_VERSION,
     .ReferenceGuid = &main_name,
+    .AutomationTable = &rear_automation,
     .PinDescriptorsCount = SIZEOF_ARRAY(pins),
     .PinDescriptorSize = sizeof(KSPIN_DESCRIPTOR_EX),
     .PinDescriptors = pins,
@@ -590,6 +923,7 @@ static NTSTATUS device_add(PKSDEVICE ks)
     if (!d)
         return STATUS_INSUFFICIENT_RESOURCES;
     KeInitializeEvent(&d->stop, NotificationEvent, FALSE);
+    KeInitializeMutex(&d->lock, 0);
     ks->Context = d;
     KsAcquireDevice(ks);
     NTSTATUS st = KsAddItemToObjectBag(ks->Bag, d, ExFreePool);
@@ -629,7 +963,7 @@ static const KSDEVICE_DISPATCH device_dispatch = {
     .Remove = device_stop,
 };
 
-static const KSFILTER_DESCRIPTOR *const filters[] = {&filter_main, &filter, &filter_front};
+static const KSFILTER_DESCRIPTOR *const filters[] = {&filter_main, &filter, &filter_front, &filter_macro, &filter_depth};
 static const KSDEVICE_DESCRIPTOR device_descriptor = {
     .Dispatch = &device_dispatch,
     .FilterDescriptorsCount = SIZEOF_ARRAY(filters),

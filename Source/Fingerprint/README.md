@@ -9,6 +9,7 @@ Goodix, Qualcomm or Xiaomi.
 | `gfbio.c` | Windows Biometric Framework adapters (sensor, engine, storage) |
 | `gflight.c` | The light: a white circle over the sensor, at full brightness, while the sensor is pressed |
 | `gfmatch.inf` | Driver package |
+| `collect.py` | Reads the trusted app, your templates and the sensor calibration from your phone |
 | `join_ta.py` | Makes `gfumi.img` from the split trusted app |
 | `create-device.ps1` | Creates the device and installs the package |
 | `build.sh` | Builds and signs the package (same container as `Source/build.sh`) |
@@ -17,11 +18,13 @@ Goodix, Qualcomm or Xiaomi.
 
 Nothing of this is in the repository: it belongs to the vendor or it is your biometric data. Keep it private.
 
-1. In `C:\umi-haptics\fp`: `gfumi.img`, made with `join_ta.py` from `gfumi.mdt` and `gfumi.b00...` of your phone's
-   Android. The sizes in `gfmatch.c` (7464 and 8817341 bytes) and the two GPIO addresses are those of the tested phone
-   and firmware. With another firmware, check them first.
-2. In `C:\umi-haptics\fp\store`: the files of `/data/vendor_de/0/fpdata` and of the `goodix` folder in `persist`
-   (templates and sensor calibration), all in this one folder. Register your fingers in Android before you copy them.
+Register your fingers in Android. Then, with the phone in Android and root (a root `adb shell`, or `su`), run on your computer:
+
+    python3 -I collect.py SERIAL fp
+
+It only reads from the phone. Copy the contents of the `fp` folder (`gfumi.img` and `store`) to `C:\umi-haptics\fp`
+in Windows. The size of the app (8817341 bytes; 7464 for its header) and the two GPIO addresses in `gfmatch.c` are
+those of the tested phone and firmware. With another firmware, check them first.
 
 Then run `create-device.ps1` as administrator, restart, and add fingerprint sign-in in Windows settings.
 

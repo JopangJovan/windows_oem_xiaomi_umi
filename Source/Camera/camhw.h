@@ -8,6 +8,7 @@
 #include "ov13b10_tables.h"
 #include "s5k3t2_tables.h"
 #include "s5khmx_tables.h"
+#include "gc02m1_tables.h"
 #include "tuning.h"
 
 #define IOCTL_SPMI_READ  0x85B5240Cu
@@ -34,7 +35,8 @@ struct cci_master {
 static const struct cci_master cci_m0 = {0, 0x400, 0x404, 0x410, 0x00000001, 0x00000100, 0x18000EE6, 0x18000000, 0x3F1, 0x118, 0x11C, 0x100};
 static const struct cci_master cci_m1 = {1, 0x600, 0x604, 0x610, 0x00001000, 0x00100000, 0x60EE6000, 0x60000000, 0x3F001, 0x218, 0x21C, 0x200};
 
-/* --- the two sensors --- */
+/* --- the sensors --- */
+#define RESET_PIN 3 /* the ultrawide's reset pin: index in the connection list */
 struct sensor {
     const char *name;
     ULONG sid;                              /* 7 bit bus address */
@@ -54,26 +56,56 @@ struct sensor {
     ULONG phy_number, phy_branch, timer_branch, timer_rcg;
     ULONG width, height;                    /* sensor output */
     ULONG red_x, red_y;                     /* position of red in the 2x2 color cell */
-    ULONG frame_lines;                      /* frame length at 30 fps */
+    ULONG frame_lines, fps;                 /* frame length at the mode's rate */
     ULONG field_x0, field_x1, field_y0, field_y1; /* the part of the whole sensor the mode shows, in 1/1000 */
     const struct tuning *tuning;
     ULONG max_gain;                         /* 256 = 1x */
+    ULONG reset_connection;                 /* the PMIC reset pin, when reset_gpio is 0 */
+    ULONG byte_regs;                        /* 8 bit register addresses, sensor address to be tried from sid */
+    ULONG lanes;                            /* D-PHY data lanes, 0 = 4 */
 };
 static const struct sensor sensor_uw = {
     .name = "OV13B10", .sid = 0x36, .cci = CCI1_PHYS, .bus = &cci_m1, .id_reg = 0x300A, .id_len = 3, .id = 0x560D42,
     .mclk_gpio = 97, .mclk_rcg = 0x5054, .mclk_branch = 0x506C, .sda_gpio = 107, .reset_gpio = 0, .switches = 7,
     .dvdd = "ldof3", .dvdd_mv = 1200,
     .phy = 0x0AC6E000ULL, .phy_number = 2, .phy_branch = 0x605C, .timer_branch = 0x6058, .timer_rcg = 0,
-    .width = 4208, .height = 3120, .red_x = 1, .red_y = 1, .frame_lines = 0x0C7C, .max_gain = 15 * 256,
-    .field_x1 = 1000, .field_y1 = 1000, .tuning = &tuning_uw,
+    .width = 4208, .height = 3120, .red_x = 1, .red_y = 1, .frame_lines = 0x0C7C, .fps = 30, .max_gain = 15 * 256,
+    .field_x1 = 1000, .field_y1 = 1000, .tuning = &tuning_uw, .reset_connection = RESET_PIN,
+};
+static const struct sensor sensor_uw60 = {
+    .name = "OV13B10", .sid = 0x36, .cci = CCI1_PHYS, .bus = &cci_m1, .id_reg = 0x300A, .id_len = 3, .id = 0x560D42,
+    .mclk_gpio = 97, .mclk_rcg = 0x5054, .mclk_branch = 0x506C, .sda_gpio = 107, .reset_gpio = 0, .switches = 7,
+    .dvdd = "ldof3", .dvdd_mv = 1200,
+    .phy = 0x0AC6E000ULL, .phy_number = 2, .phy_branch = 0x605C, .timer_branch = 0x6058, .timer_rcg = 0,
+    .width = 2104, .height = 1560, .red_x = 1, .red_y = 1, .frame_lines = 0x063E, .fps = 60, .max_gain = 15 * 256,
+    .field_x1 = 1000, .field_y1 = 1000, .tuning = &tuning_uw, .reset_connection = RESET_PIN,
 };
 static const struct sensor sensor_front = {
     .name = "S5K3T2", .sid = 0x10, .cci = CCI1_PHYS, .bus = &cci_m0, .id_reg = 0x0000, .id_len = 2, .id = 0x3142,
     .mclk_gpio = 98, .mclk_rcg = 0x5070, .mclk_branch = 0x5088, .sda_gpio = 105, .reset_gpio = 109, .reset_tile = TLMM_NORTH, .switches = 6,
     .dvdd = "ldof4", .dvdd_mv = 1104,
     .phy = 0x0AC72000ULL, .phy_number = 4, .phy_branch = 0x609C, .timer_branch = 0x6098, .timer_rcg = 0x6080,
-    .width = 2592, .height = 1940, .red_x = 1, .red_y = 0, .frame_lines = 2064, .max_gain = 16 * 256,
+    .width = 2592, .height = 1940, .red_x = 1, .red_y = 0, .frame_lines = 2064, .fps = 30, .max_gain = 16 * 256,
     .field_x1 = 1000, .field_y1 = 1000, .tuning = &tuning_front,
+};
+/* The two 2 megapixel GC02M1 (one data lane): macro (with its own wiring in slot 0) and depth (slot 4). Their reset
+   pins and the depth sensor's digital supply are PM8009 GPIO4, 2 and 1 (connections 5, 6 and 7 of the camera table).
+   Colour and shading: the ultrawide's tuning (the phone has none that fits this simple pipeline). */
+static const struct sensor sensor_macro = {
+    .name = "GC02M1 macro", .sid = 0x37, .cci = CCI0_PHYS, .bus = &cci_m0, .id_reg = 0xF0, .id_len = 2, .id = 0x02E0,
+    .mclk_gpio = 94, .mclk_rcg = 0x5000, .mclk_branch = 0x5018, .sda_gpio = 101, .reset_gpio = 0, .reset_connection = 5,
+    .switches = 0x06, .dvdd = "ldof2", .dvdd_mv = 1200, .phy = 0x0AC6A000ULL, .phy_number = 0, .phy_branch = 0x601C,
+    .timer_branch = 0x6018, .timer_rcg = 0x6000, .width = 1600, .height = 1200, .red_x = 0, .red_y = 0,
+    .frame_lines = 1268, .fps = 30, .field_x1 = 1000, .field_y1 = 1000, .tuning = &tuning_uw, .max_gain = 5 * 256,
+    .byte_regs = 1, .lanes = 1,
+};
+static const struct sensor sensor_depth = {
+    .name = "GC02M1 depth", .sid = 0x37, .cci = CCI1_PHYS, .bus = &cci_m0, .id_reg = 0xF0, .id_len = 2, .id = 0x02E0,
+    .mclk_gpio = 96, .mclk_rcg = 0x5038, .mclk_branch = 0x5050, .sda_gpio = 105, .reset_gpio = 0, .reset_connection = 6,
+    .switches = 0x84, .dvdd = NULL, .phy = 0x0AC6C000ULL, .phy_number = 1, .phy_branch = 0x603C,
+    .timer_branch = 0x6038, .timer_rcg = 0x6020, .width = 1600, .height = 1200, .red_x = 0, .red_y = 0,
+    .frame_lines = 1275, .fps = 30, .field_x1 = 1000, .field_y1 = 1000, .tuning = &tuning_uw, .max_gain = 5 * 256,
+    .byte_regs = 1, .lanes = 1,
 };
 /* switches 1, 2 and 4: PM8150L GPIO1, 4 and 3 (connection 4 needs the boot image's camera table with five connections) */
 static const struct sensor sensor_main = {
@@ -81,7 +113,7 @@ static const struct sensor sensor_main = {
     .mclk_gpio = 95, .mclk_rcg = 0x501C, .mclk_branch = 0x5034, .sda_gpio = 103, .reset_gpio = 62,
     .reset_tile = TLMM_SOUTH, .switches = 0x16, .dvdd = "ldof1", .dvdd_mv = 1104, .vaf = "ldof6", .trios = 3,
     .phy = 0x0AC70000ULL, .phy_number = 3, .phy_branch = 0x607C, .timer_branch = 0x6078, .timer_rcg = 0x6060,
-    .width = 4864, .height = 2736, .red_x = 1, .red_y = 0, .frame_lines = 2838, .max_gain = 32 * 256,
+    .width = 4864, .height = 2736, .red_x = 1, .red_y = 0, .frame_lines = 2838, .fps = 30, .max_gain = 32 * 256,
     .field_x0 = 96, .field_x1 = 904, .field_y0 = 198, .field_y1 = 802, .tuning = &tuning_main,
 };
 
@@ -160,8 +192,8 @@ static BOOLEAN rails(BOOLEAN on, const struct sensor *sn)
     volatile UCHAR *db = map(CMD_DB_PHYS, CMD_DB_SIZE, TRUE), *rsc = map(RSC_PHYS, 0x10000, FALSE);
     BOOLEAN ok = FALSE;
     if (db && rsc) {
-        ULONG l7 = rail_address(db, "ldof7"), l1 = rail_address(db, sn->dvdd), s8 = rail_address(db, "smpc8"), l9 = rail_address(db, "ldoa9"), l5 = rail_address(db, "ldoa5"), n = 0, adr[16], val[16], done = 0, vaf = sn->vaf ? rail_address(db, sn->vaf) : 0;
-        if (l7 && l1) {
+        ULONG l7 = rail_address(db, "ldof7"), l1 = sn->dvdd ? rail_address(db, sn->dvdd) : 0, s8 = rail_address(db, "smpc8"), l9 = rail_address(db, "ldoa9"), l5 = rail_address(db, "ldoa5"), n = 0, adr[16], val[16], done = 0, vaf = sn->vaf ? rail_address(db, sn->vaf) : 0;
+        if (l7 && (l1 || !sn->dvdd)) {
             const ULONG base[2] = {l7, l1}, mv[2] = {1800, sn->dvdd_mv};
             /* the DVDD LDO is fed by PM8150A S8: switched on, never off again (other hardware shares it) */
             if (on && s8) {
@@ -183,7 +215,7 @@ static BOOLEAN rails(BOOLEAN on, const struct sensor *sn)
                 }
                 adr[n] = vaf + 4; val[n++] = on;
             }
-            for (ULONG r = 0; r < 2; r++) {
+            for (ULONG r = 0; r < (sn->dvdd ? 2u : 1u); r++) {
                 if (on) {
                     adr[n] = base[r] + 8; val[n++] = 7;
                     adr[n] = base[r]; val[n++] = mv[r];
@@ -235,8 +267,7 @@ static BOOLEAN rails(BOOLEAN on, const struct sensor *sn)
 }
 
 /* --- PM8150L GPIO5, 1, 4 (AVDD switches), PM8009 GPIO3 (sensor reset), PM8150L GPIO3: one connection to qcspmi each, in _CRS order --- */
-#define SWITCHES 5
-#define RESET_PIN 3 /* index in the list */
+#define SWITCHES 8
 static NTSTATUS spmi(HANDLE t, ULONG code, UCHAR reg, UCHAR *value)
 {
     SPMI_REQ req = {0, reg, 1, {0}};
@@ -322,7 +353,8 @@ static BOOLEAN cci_read(volatile UCHAR *cci, const struct sensor *sn, ULONG reg,
     ULONG seen = 0, v = 0, got = 0;
     wr(cci, m->load, 1u | (sn->sid << 4) | (3u << 16));                        /* set address, 3 retries */
     wr(cci, m->load, 6u);                                                      /* lock */
-    wr(cci, m->load, 11u | (2u << 4) | ((reg >> 8) << 8) | ((reg & 0xFF) << 16)); /* write the register address */
+    wr(cci, m->load, sn->byte_regs ? 11u | (1u << 4) | ((reg & 0xFF) << 8)
+                                  : 11u | (2u << 4) | ((reg >> 8) << 8) | ((reg & 0xFF) << 16)); /* write the register address */
     wr(cci, m->load, 10u | (len << 4));                                        /* read */
     wr(cci, m->load, 7u);                                                      /* unlock */
     cci_start_queue(cci, sn);
@@ -348,10 +380,14 @@ static BOOLEAN cci_write(volatile UCHAR *cci, const struct sensor *sn, ULONG reg
     ULONG seen = 0;
     wr(cci, m->load, 1u | (sn->sid << 4) | (3u << 16));
     wr(cci, m->load, 6u); /* lock */
-    ULONG first = 9u | ((2u + len) << 4) | ((reg >> 8) << 8) | ((reg & 0xFF) << 16);
-    wr(cci, m->load, first | (((len == 2 ? value >> 8 : value) & 0xFF) << 24));
-    if (len == 2)
-        wr(cci, m->load, value & 0xFF);
+    if (sn->byte_regs) { /* one address byte, one value */
+        wr(cci, m->load, 9u | (2u << 4) | ((reg & 0xFF) << 8) | ((value & 0xFF) << 16));
+    } else {
+        ULONG first = 9u | ((2u + len) << 4) | ((reg >> 8) << 8) | ((reg & 0xFF) << 16);
+        wr(cci, m->load, first | (((len == 2 ? value >> 8 : value) & 0xFF) << 24));
+        if (len == 2)
+            wr(cci, m->load, value & 0xFF);
+    }
     wr(cci, m->load, 7u); /* unlock */
     wr(cci, m->load, 8u | (1u << 8)); /* report */
     cci_start_queue(cci, sn);
@@ -394,9 +430,18 @@ static BOOLEAN focus_write(volatile UCHAR *cci, const struct sensor *sn, ULONG r
 
 static BOOLEAN sensor_setup(volatile UCHAR *cci, const struct sensor *sn)
 {
-    if (sn == &sensor_uw) {
-        const struct reg *t[2] = {sensor_init, sensor_4208x3120};
-        const ULONG n[2] = {RTL_NUMBER_OF(sensor_init), RTL_NUMBER_OF(sensor_4208x3120)};
+    if (sn->byte_regs) {
+        const struct reg *t = sn->cci == CCI0_PHYS ? gc02m1_macro : gc02m1_depth;
+        ULONG n = sn->cci == CCI0_PHYS ? RTL_NUMBER_OF(gc02m1_macro) : RTL_NUMBER_OF(gc02m1_depth);
+        for (ULONG i = 0; i < n; i++)
+            if (!cci_write(cci, sn, t[i].a, t[i].v, 1))
+                return FALSE;
+        return TRUE;
+    }
+    if (sn->id == sensor_uw.id) {
+        BOOLEAN fast = sn->fps == 60;
+        const struct reg *t[2] = {sensor_init, fast ? sensor_2104x1560 : sensor_4208x3120};
+        const ULONG n[2] = {RTL_NUMBER_OF(sensor_init), fast ? RTL_NUMBER_OF(sensor_2104x1560) : RTL_NUMBER_OF(sensor_4208x3120)};
         for (ULONG k = 0; k < 2; k++)
             for (ULONG i = 0; i < n[k]; i++) {
                 if (!cci_write(cci, sn, t[k][i].a, t[k][i].v, 1))
@@ -440,9 +485,9 @@ static BOOLEAN smmu_entry(void)
     return found;
 }
 
-static void csiphy_start(volatile UCHAR *phy, ULONG settle)
+static void csiphy_start(volatile UCHAR *phy, ULONG settle, ULONG count)
 {
-    const UCHAR lanes = 0xD5; /* four data lanes (bits 0, 2, 4, 6) and the clock lane (7) */
+    const UCHAR lanes = count == 1 ? 0x81 : 0xD5; /* data lanes (bits 0, 2, 4, 6) and the clock lane (7) */
     wr(phy, 0x814, lanes);
     wr(phy, 0x818, 0x01);
     wr(phy, 0x81C, 0x02);
@@ -511,6 +556,13 @@ struct cam {
     BOOLEAN powered, streaming;
 };
 
+static BOOLEAN sensor_stream(volatile UCHAR *cci, const struct sensor *sn, BOOLEAN on)
+{
+    if (sn->byte_regs)
+        return cci_write(cci, sn, 0xFE, 0x00, 1) && cci_write(cci, sn, 0x3E, on ? 0x90 : 0x00, 1);
+    return cci_write(cci, sn, 0x0100, on, 1);
+}
+
 static void hw_unmap(struct cam *c)
 {
     if (c->camcc) MmUnmapIoSpace((PVOID)c->camcc, 0x10000);
@@ -527,7 +579,7 @@ static void hw_unmap(struct cam *c)
 static NTSTATUS sensor_reset(struct cam *c, BOOLEAN run)
 {
     if (!c->sn->reset_gpio)
-        return avdd(c->spmi[RESET_PIN], run);
+        return avdd(c->spmi[c->sn->reset_connection], run);
     wr(c->reset_pin, 4, run ? 2 : 0);
     pin(c->reset_pin, 0, 0, 0, TRUE);
     return STATUS_SUCCESS;
@@ -545,7 +597,7 @@ static void hw_stop(struct cam *c)
             sleep_ms(10);
         sleep_ms(20);
         Log("stop: writer off (status %08x)", rd(c->vfe, 0x1C7C));
-        cci_write(c->cci, c->sn, 0x0100, 0, 1);
+        sensor_stream(c->cci, c->sn, FALSE);
         if (c->sn->vaf)
             focus_write(c->cci, c->sn, 0x02, 0x40, 1);
         sleep_ms(100);
@@ -578,7 +630,21 @@ static void hw_exposure(struct cam *c)
 {
     volatile UCHAR *cci = c->cci;
     const struct sensor *sn = c->sn;
-    if (sn == &sensor_uw) {
+    if (sn->byte_regs) { /* GC02M1: lines; analog steps (register 0xB6) and the rest digital (0xB1, 0xB2: 0x400 = 1x) */
+        static const USHORT step[] = {256, 384, 509, 630, 791, 907, 1037, 1148, 1274};
+        ULONG i = 0;
+        while (i + 1 < RTL_NUMBER_OF(step) && step[i + 1] <= c->gain)
+            i++;
+        ULONG rest = c->gain * 0x400 / step[i];
+        cci_write(cci, sn, 0xFE, 0x00, 1);
+        cci_write(cci, sn, 0x41, (c->vts >> 8) & 0x3F, 1); /* frame length */
+        cci_write(cci, sn, 0x42, c->vts & 0xFF, 1);
+        cci_write(cci, sn, 0x03, (c->exposure >> 8) & 0x3F, 1);
+        cci_write(cci, sn, 0x04, c->exposure & 0xFF, 1);
+        cci_write(cci, sn, 0xB6, i, 1);
+        cci_write(cci, sn, 0xB1, rest >> 8, 1);
+        cci_write(cci, sn, 0xB2, rest & 0xFF, 1);
+    } else if (sn->id == sensor_uw.id) {
         cci_write(cci, sn, 0x380e, c->vts >> 8, 1);
         cci_write(cci, sn, 0x380f, c->vts, 1);
         cci_write(cci, sn, 0x3500, c->exposure >> 16, 1);
@@ -597,7 +663,9 @@ static void hw_exposure(struct cam *c)
 /* while streaming: as a group, so all of it takes effect on the same frame */
 static void hw_exposure_group(struct cam *c)
 {
-    if (c->sn == &sensor_uw) {
+    if (c->sn->byte_regs) {
+        hw_exposure(c);
+    } else if (c->sn->id == sensor_uw.id) {
         cci_write(c->cci, c->sn, 0x3208, 0x00, 1);
         hw_exposure(c);
         cci_write(c->cci, c->sn, 0x3208, 0x10, 1);
@@ -615,7 +683,7 @@ static BOOLEAN hw_start(struct cam *c)
     const struct sensor *sn = c->sn;
     const ULONG clocks[] = {0xC018, 0xC034, 0xC03C, 0xC040, 0xC044, 0xC114, 0xC0F4, sn->cci == CCI0_PHYS ? 0xC0D4 : 0xC0F0,
                             sn->phy_branch, sn->timer_branch, sn->mclk_branch};
-    if (c->connections <= RESET_PIN || (sn->switches >> c->connections) || !c->buf[0] || !c->buf[1])
+    if (c->connections <= (sn->reset_gpio ? RESET_PIN : sn->reset_connection) || (sn->switches >> c->connections) || !c->buf[0] || !c->buf[1])
         return FALSE;
     c->camcc = map(CAMCC_PHYS, 0x10000, FALSE);
     if (!c->camcc)
@@ -656,7 +724,9 @@ static BOOLEAN hw_start(struct cam *c)
     }
     if (!sn->reset_gpio) {
         UCHAR vin = 1; /* reset pin: low first, high level from the 1.8 V input, as Android sets it */
-        spmi(c->spmi[RESET_PIN], IOCTL_SPMI_WRITE, 0x41, &vin);
+        spmi(c->spmi[sn->reset_connection], IOCTL_SPMI_WRITE, 0x41, &vin);
+        if (!sn->dvdd) /* the digital supply switch is a PM8009 pin too */
+            spmi(c->spmi[7], IOCTL_SPMI_WRITE, 0x41, &vin);
     }
     if (!NT_SUCCESS(sensor_reset(c, FALSE)))
         goto fail;
@@ -728,6 +798,7 @@ static BOOLEAN hw_start(struct cam *c)
     wr(csid, 0x204, 2);
     /* CSI-2 receiver: 4 D-PHY lanes (order 3210) or C-PHY trios (order 210, bit 24), input number = CSIPHY number */
     wr(csid, 0x100, sn->trios ? (sn->trios - 1u) | (0x210u << 4) | (sn->phy_number << 20) | (1u << 24)
+                              : sn->lanes == 1 ? sn->phy_number << 20
                               : (4u - 1u) | (0x3210u << 4) | (sn->phy_number << 20));
     wr(csid, 0x104, (1u << 6) | 1u);
     /* the input choice takes effect with a hardware reset */
@@ -746,8 +817,8 @@ static BOOLEAN hw_start(struct cam *c)
     if (sn->trios)
         csiphy_start_cphy(c->phy, 19); /* Android: settle time 3.8 us / 200 ns */
     else
-        csiphy_start(c->phy, 19);
-    if (!cci_write(c->cci, sn, 0x0100, 1, 1))
+        csiphy_start(c->phy, 19, sn->lanes);
+    if (!sensor_stream(c->cci, sn, TRUE))
         goto fail;
     wr(vfe, 0x20, 1);
     Log("start: streaming");

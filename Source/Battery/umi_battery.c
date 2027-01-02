@@ -74,7 +74,7 @@ typedef struct _SPMI_REQ {
 #define REG_USBIN_CMD_APSD      0x41u /* bit 0 = APSD_RERUN_BIT */
 #define REG_USBIN_CMD_ICL_OVR   0x42u /* bit 0 = ICL_OVERRIDE_BIT */
 #define REG_USBIN_TYPEC_CFG     0x58u /* bit 7 = BC1P2_START_ON_CC */
-#define REG_USBIN_ADAPTER_ALLOW 0x60u /* 0=5V, 3=5V_OR_9V, 4=5V_9V_12V */
+#define REG_USBIN_ADAPTER_ALLOW 0x60u /* 0=5V, 7=5V_OR_9V_TO_12V (Android), 0xC=5V_TO_12V */
 #define REG_USBIN_OPT1_CFG      0x62u /* bit 3 = BC1P2_SRC_DETECT_BIT */
 #define REG_USBIN_LOAD_CFG      0x65u /* bit 4 = ICL_OVERRIDE_AFTER_APSD */
 #define REG_USBIN_ICL_OPT       0x66u /* bit 0 = USBIN_MODE_CHG_BIT */
@@ -124,6 +124,7 @@ typedef struct _SPMI_REQ {
 #define UMI_ALERT_CRIT_MWH 915u  /* 5% */
 #define UMI_ALERT_LOW_MWH  1830u /* 10% */
 #define UMI_POLL_MS        1000u
+#define UMI_UNPLUG_HOLD    (10ull * 10 * 1000 * 1000) /* 10 s in 100 ns units */
 
 typedef struct _UMI_BATT_SAMPLE {
     BOOLEAN Valid;
@@ -172,6 +173,8 @@ typedef struct _BATT_CTX {
     KMUTEX Lock;
     UMI_BATT_SAMPLE Sample;
     BOOLEAN PrevUsbOnline;
+    ULONGLONG OnlineAt; /* last poll with external power, and what was reported then */
+    ULONG OnlineState;
     BOOLEAN PrevOtgOn;
     BOOLEAN ApsdConfigured;
     BOOLEAN PdAttempted;
@@ -464,7 +467,7 @@ static void Smb5ConfigurePluggedInLocked(PBATT_CTX c)
     else if (r & 0x04u)                              /* CDP */
         icl_raw = 30;                                /* 1500 mA */
 
-    SpmiWriteByte(c->WrUsbin, REG_USBIN_ADAPTER_ALLOW, 0x03); /* Allow 5V or 9V */
+    SpmiWriteByte(c->WrUsbin, REG_USBIN_ADAPTER_ALLOW, 0x07); /* as Android */
     if (!c->PdActive)
         SpmiWriteByte(c->WrUsbin, REG_USBIN_ICL_CFG, icl_raw);
     c->ApsdConfigured = TRUE;
@@ -572,7 +575,7 @@ static void WirelessLocked(PBATT_CTX c, BOOLEAN present)
             if (!c->Guard.port_hot)
                 SpmiUpdateBits(c, c->ApidUsbin, c->WrUsbin, REG_USBIN_CMD_IL, 0x01, 0x00);
             SpmiUpdateBits(c, c->ApidUsbin, c->WrUsbin, REG_USBIN_LOAD_CFG, 0x10, 0x00);
-            SpmiWriteByte(c->WrUsbin, REG_USBIN_ADAPTER_ALLOW, 0x03);
+            SpmiWriteByte(c->WrUsbin, REG_USBIN_ADAPTER_ALLOW, 0x07); /* as Android */
             c->WlsStep = 0;
             c->WlsDone = FALSE;
             c->ApsdConfigured = FALSE;
@@ -755,7 +758,7 @@ static void UsbPdNegotiateLocked(PBATT_CTX c)
 
     /* Permit 5V/9V input on SMB5 before requesting higher voltage */
     if (c->WrUsbin)
-        SpmiWriteByte(c->WrUsbin, REG_USBIN_ADAPTER_ALLOW, 0x03);
+        SpmiWriteByte(c->WrUsbin, REG_USBIN_ADAPTER_ALLOW, 0x07); /* as Android */
 
     /* Reset & enable PDPHY (PD 2.0, Sink, UFP) */
     SpmiWriteByte(c->WrPdphy, REG_PDPHY_TX_CONTROL, 0x00);
@@ -866,7 +869,7 @@ static void UsbPdNegotiateLocked(PBATT_CTX c)
                 icl_raw = 60u;
             if (icl_raw < 10u)
                 icl_raw = 10u;
-            SpmiWriteByte(c->WrUsbin, REG_USBIN_ADAPTER_ALLOW, 0x03);
+            SpmiWriteByte(c->WrUsbin, REG_USBIN_ADAPTER_ALLOW, 0x07); /* as Android */
             SpmiUpdateBits(c, c->ApidUsbin, c->WrUsbin, REG_USBIN_CMD_ICL_OVR, 0x01, 0x01);
             SpmiWriteByte(c->WrUsbin, REG_USBIN_ICL_CFG, icl_raw);
             c->ApsdConfigured = TRUE; /* the contract decides the current */
@@ -1173,6 +1176,16 @@ static BOOLEAN ReadHardwareSampleLocked(PBATT_CTX c, UMI_BATT_SAMPLE *out)
     if (s.UsbOnline && (c->PlugTicks < 30u || (c->PlugTicks % 15u) == 0))
         LogInputLocked(c, wls ? "wireless" : "cable", s.CurrentMa, s.ChgStat1);
     c->PlugTicks++;
+
+    /* A weak or failing charger drops out for about 3 s again and again, and Windows lights the screen at every change.
+     * Windows is told "unplugged" only after UMI_UNPLUG_HOLD without power; charging itself is not affected. */
+    ULONGLONG now = KeQueryInterruptTime();
+    if (s.PowerState & BATTERY_POWER_ON_LINE) {
+        c->OnlineAt = now;
+        c->OnlineState = s.PowerState;
+    } else if (c->OnlineAt && now - c->OnlineAt < UMI_UNPLUG_HOLD) {
+        s.PowerState = c->OnlineState;
+    }
 
     if (cur_ok) {
         if ((s.PowerState & BATTERY_DISCHARGING) && s.RateMw > 0)

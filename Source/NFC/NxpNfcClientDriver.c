@@ -36,7 +36,7 @@ WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(NFC_CTX, Ctx)
 
 DRIVER_INITIALIZE DriverEntry;
 static EVT_WDF_DRIVER_DEVICE_ADD EvtDeviceAdd;
-static EVT_WDF_OBJECT_CONTEXT_CLEANUP EvtDeviceCleanup;
+static EVT_WDF_DEVICE_SELF_MANAGED_IO_CLEANUP EvtDeviceCleanup;
 static EVT_WDF_DEVICE_PREPARE_HARDWARE EvtPrepare;
 static EVT_WDF_DEVICE_RELEASE_HARDWARE EvtRelease;
 static EVT_WDF_DEVICE_D0_ENTRY EvtD0Entry;
@@ -308,9 +308,11 @@ static NTSTATUS EvtD0Exit(WDFDEVICE dev, WDF_POWER_DEVICE_STATE to)
     return STATUS_SUCCESS;
 }
 
-static VOID EvtDeviceCleanup(WDFOBJECT obj)
+/* Not in the device's context cleanup: there the class extension's queues are already going away, and the framework
+ * stops the host process (FxIoQueue::FatalError) at every removal. */
+static VOID EvtDeviceCleanup(WDFDEVICE dev)
 {
-    (void)NfcCxDeviceDeinitialize((WDFDEVICE)obj);
+    (void)NfcCxDeviceDeinitialize(dev);
 }
 
 static NTSTATUS EvtDeviceAdd(WDFDRIVER drv, PWDFDEVICE_INIT init)
@@ -340,9 +342,9 @@ static NTSTATUS EvtDeviceAdd(WDFDRIVER drv, PWDFDEVICE_INIT init)
     pnp.EvtDeviceD0EntryPostInterruptsEnabled = EvtD0Ready;
     pnp.EvtDeviceD0ExitPreInterruptsDisabled = EvtD0Leaving;
     pnp.EvtDeviceD0Exit = EvtD0Exit;
+    pnp.EvtDeviceSelfManagedIoCleanup = EvtDeviceCleanup;
     WdfDeviceInitSetPnpPowerEventCallbacks(init, &pnp);
     WDF_OBJECT_ATTRIBUTES_INIT_CONTEXT_TYPE(&a, NFC_CTX);
-    a.EvtCleanupCallback = EvtDeviceCleanup;
     st = WdfDeviceCreate(&init, &a, &dev);
     if (NT_SUCCESS(st)) {
         Ctx(dev)->Device = dev;

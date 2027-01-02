@@ -7,7 +7,7 @@ These driver files are not perfect, typos may exist, feel free to file an issue 
 
 ## Hardware Support
 
-Everything in `Drivers/` is the exact set that runs on the phone (2027-01-01).
+Everything in `Drivers/` is the exact set that runs on the phone (2027-01-02).
 
 | Feature                | Notes | Status |
 |:-----------------------|:------|:------:|
@@ -30,7 +30,7 @@ Everything in `Drivers/` is the exact set that runs on the phone (2027-01-01).
 | 📳 Vibration motor      |       | ✅ |
 | 📸 Camera Flash         |       | ✅ |
 | 🏷️ NFC                 |       | ✅ |
-| 📸 Camera               | Main, ultrawide and front cameras at 30 fps. Telephoto, macro and depth do not work | ⚠️ |
+| 📸 Camera               | Main, ultrawide and front cameras at 1080p 30 fps, the ultrawide also at 60 fps (1080p scaled up from its binned mode, as is 1080p from the front camera). Photo flash on the main and ultrawide cameras (weak: the torch current). The macro and depth cameras (2 MP) work, noisier in dim light than in Android; they need the camera table of boot image v24 | ⚠️ |
 | 🧬 Fingerprint scanner  | Windows Hello unlocks with a finger registered in Android. Needs files from your own phone and a manual setup: [details](Source/Fingerprint/README.md) | ⚠️ |
 
 ### Detailed status
@@ -76,12 +76,20 @@ Everything in `Drivers/` is the exact set that runs on the phone (2027-01-01).
 | 🧠 NPU (Hexagon 698)         | Runs programs made for it, among them TensorFlow Lite image models ([test program](Source/NPU/tflite/README.md)). | ✅  |
 | 🖥️ 90 Hz AMOLED             |                                                  | ✅ |
 | 🎮 DirectX 12                |                                                  | ✅ |
-| 🌈 HDR                       |                                                  | ❌ |
+| 🌈 HDR                       | Off until you allow it, [see below](#hdr). Night light works with it | ✅  |
 | 📡 5G                        | Windows shows 5G where the network offers it (non-standalone) | ✅  |
 | ⚡ USB-PD fast charging      | 9 V is agreed with the charger, but the battery does not charge | ⚠️ |
 | 🔋 Wireless charging         | Under 2 W so far, the battery still drains       | ⚠️ |
 | 🔄 Reverse wireless charging |                                                  | ❌ |
 | 📺 IR blaster                |                                                  | ✅ |
+
+## HDR
+
+HDR is off until you allow it. In an administrator terminal run this, then restart:
+
+    reg add HKLM\SYSTEM\CurrentControlSet\Services\QCDX /v UmiHdr /t REG_DWORD /d 1 /f
+
+Then turn on Settings > System > Display > HDR > Use HDR. To undo, set the value to 0 and restart. It was tried on one phone, on the built-in screen.
 
 ## Before you install
 
@@ -101,16 +109,16 @@ Everything in `Drivers/` is the exact set that runs on the phone (2027-01-01).
 
 ## Known limits
 
-- Camera: the picture is processed on the CPU, at 30 fps. No 60 fps, no full-resolution photos.
+- Camera: the picture is processed on the CPU, at most 1080p. No full-resolution photos. In dim light the preview drops to about 17 fps.
 - Charging in Windows is not reliable yet. The charging protections in `Source/Battery` (they follow Android's temperature and voltage limits) have not run on a phone and are not in the package in `Drivers/Battery`. Do not use a swollen or damaged battery.
-- The camera light is a steady light only (at most 150 mA per LED), there is no flash for photos. NFC reads tags and cards; payments and card emulation are off. The NFC driver has crashed a few times; it runs in its own process so that it does not take the sensors with it, and the cause is not found yet.
+- The camera light is at most 150 mA per LED, also for the photo flash. NFC reads tags and cards; payments and card emulation are off.
 - Fingerprint: only fingers registered in Android, and the setup is manual (`install-all.bat` does not install it). The sign-in screen can take about 10 seconds to appear after waking (seen on a Tiny11 build), and the Windows lock screen app has crashed there.
 - With a charger connected, the connection can drop and return every few seconds while charging does not work, and each time Windows turns the screen on. Unplugging stops it.
-- The GPU speed and voltage follow the load (305 to 587 MHz), but the GPU never switches off completely when idle.
+- The GPU speed and voltage follow the load (305 to 587 MHz), and the GPU powers down when idle. The power this saves has not been measured.
 - Calls: the SIM must be in slot 1. Windows recordings use the top microphone; the bottom one is used for calls on the earpiece.
 - At the ear the screen turns black and ignores touches, but the display itself stays on, because long standby is still being tested.
 - Mobile data was tested with one operator on LTE (Indonesia, IPv4). 5G (non-standalone) is shown as 5G. A SIM with a PIN is not tested.
-- AV1 video is decoded by the CPU. There is no hardware encoding.
+- AV1 video is decoded by the CPU.
 - No TPM: it would have to run inside the phone's TrustZone, which only accepts firmware signed by Xiaomi, and Xiaomi's firmware has none.
 - Wireless charging gave at most 1.8 W in tests (6 V, 0.28 A), less than the phone uses with the screen on. Above that it stalled; a fix is being tested. More than about 4 W would need the protocol of the receiver chip, which is not done.
 

@@ -137,3 +137,53 @@ void pixels_blend(unsigned char *line, unsigned char *old, unsigned char *uv, un
         }
     }
 }
+
+/* Noise within a frame: each value becomes the mean of itself (counted twice) and those neighbors, three lines high and
+ * 2 * reach + 1 values wide, that differ from it by no more than the threshold, so that edges stay. step: 1 for the
+ * brightness plane, 2 for the interleaved color plane. */
+void pixels_smooth(const unsigned char *up, const unsigned char *line, const unsigned char *down, unsigned char *to,
+                   unsigned width, unsigned step, unsigned reach, int threshold)
+{
+    unsigned edge = step * reach, x;
+    const unsigned char *rows[3] = {up, line, down};
+    uint8x16_t t = vdupq_n_u8((uint8_t)threshold);
+    for (x = 0; x < width && (threshold <= 0 || x < edge); x++)
+        to[x] = line[x];
+    for (; x + 16 + edge <= width; x += 16) {
+        uint8x16_t mid = vld1q_u8(line + x), count = vdupq_n_u8(2);
+        /* a single value brighter or darker than everything around it is a faulty or noisy pixel: pull it in first */
+        uint8x16_t least = vdupq_n_u8(255), most = vdupq_n_u8(0);
+        for (unsigned r = 0; r < 3; r++)
+            for (int k = -1; k <= 1; k++) {
+                if (r == 1 && !k)
+                    continue;
+                uint8x16_t n = vld1q_u8(rows[r] + x + k * (int)step);
+                least = vminq_u8(least, n);
+                most = vmaxq_u8(most, n);
+            }
+        mid = vminq_u8(vmaxq_u8(mid, least), most);
+        uint16x8_t lo = vshll_n_u8(vget_low_u8(mid), 1), hi = vshll_high_n_u8(mid, 1);
+        for (unsigned r = 0; r < 3; r++)
+            for (int k = -(int)reach; k <= (int)reach; k++) {
+                if (r == 1 && !k)
+                    continue;
+                uint8x16_t n = vld1q_u8(rows[r] + x + k * (int)step);
+                uint8x16_t near_ = vcleq_u8(vabdq_u8(n, mid), t);
+                uint8x16_t v = vandq_u8(n, near_);
+                count = vsubq_u8(count, near_); /* all ones = -1 */
+                lo = vaddw_u8(lo, vget_low_u8(v));
+                hi = vaddw_high_u8(hi, v);
+            }
+        /* sum / count */
+        uint16x8_t c_lo = vmovl_u8(vget_low_u8(count)), c_hi = vmovl_high_u8(count);
+        float32x4_t q0 = vdivq_f32(vcvtq_f32_u32(vmovl_u16(vget_low_u16(lo))), vcvtq_f32_u32(vmovl_u16(vget_low_u16(c_lo))));
+        float32x4_t q1 = vdivq_f32(vcvtq_f32_u32(vmovl_high_u16(lo)), vcvtq_f32_u32(vmovl_high_u16(c_lo)));
+        float32x4_t q2 = vdivq_f32(vcvtq_f32_u32(vmovl_u16(vget_low_u16(hi))), vcvtq_f32_u32(vmovl_u16(vget_low_u16(c_hi))));
+        float32x4_t q3 = vdivq_f32(vcvtq_f32_u32(vmovl_high_u16(hi)), vcvtq_f32_u32(vmovl_high_u16(c_hi)));
+        uint16x8_t a = vcombine_u16(vmovn_u32(vcvtaq_u32_f32(q0)), vmovn_u32(vcvtaq_u32_f32(q1)));
+        uint16x8_t b = vcombine_u16(vmovn_u32(vcvtaq_u32_f32(q2)), vmovn_u32(vcvtaq_u32_f32(q3)));
+        vst1q_u8(to + x, vcombine_u8(vmovn_u16(a), vmovn_u16(b)));
+    }
+    for (; x < width; x++)
+        to[x] = line[x];
+}

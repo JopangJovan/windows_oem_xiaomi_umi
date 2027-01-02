@@ -9,6 +9,7 @@
 #include <ntstrsafe.h>
 #include "dsi.h"
 #include "panel90.h"
+static BOOLEAN g_Hdr; /* UmiHdr of the service: offer HDR */
 #define QCDX_SLOT_RVA 0x2E7E00u
 #define SEG_MAX       8u
 #ifndef LOGNAME
@@ -149,6 +150,8 @@ static VOID ToFramebuffer(VOID)
 {
     if (g_DpuOk) {
         InterlockedExchange(&g_Rgba, 0);
+        InterlockedExchange(&g_Pq, 0);
+        InterlockedExchange(&g_Ten, 0);
         DpuFlip(&D, (ULONG)UMI_FB_PA, UMI_PITCH);
         g_CurWin = g_PendWin = ~0u;
     }
@@ -167,6 +170,7 @@ static ULONG PitchOf(const ULONG *al)
 static volatile LONG64 g_PendId, g_ShownId;
 static volatile LONG g_ShownSeq, g_VsType = DXGK_INTERRUPT_CRTC_VSYNC;
 
+static volatile LONG g_ModePq, g_PlanePq = -1, g_ModeTen;
 static VOID Flip(ULONG seg, ULONG64 ad, const ULONG *al, LONG64 id, ULONG flags, const char *how)
 {
     ULONG p = al ? PitchOf(al) : 0, pitch = p ? p : g_Pitch;
@@ -182,7 +186,20 @@ static VOID Flip(ULONG seg, ULONG64 ad, const ULONG *al, LONG64 id, ULONG flags,
                 L("FLIP no pages for seg=%u addr=%llx", seg, ad);
         } else {
             InterlockedExchange(&g_Rgba, g_ModeRgba);
+            /* without overlay support declared Windows labels the HDR10 picture as ordinary RGB: the mode set says
+             * what it holds */
+            LONG pq = g_ModePq || g_PlanePq == 1;
+            if (pq != g_Pq)
+                L("HDR picture: %d (plane %d, mode %d), format %x, dspp %x %x %x", pq, g_PlanePq, g_ModePq,
+                  RegR(D.Mdss, REG_FORMAT), RegR(D.Mdss, DSPP(0)), RegR(D.Mdss, DSPP(0) + 0x1700),
+                  RegR(D.Mdss, DSPP(0) + 0x17C0));
+            InterlockedExchange(&g_Pq, g_Hdr ? pq : 0);
+            InterlockedExchange(&g_Ten, g_ModeTen);
             DpuFlip(&D, IOVA_WIN_BASE + w * WIN_SIZE + off, pitch);
+            static LONG seen = -1;
+            if (seen != g_Pq) /* read back after the change */
+                L("HDR on screen %d: format %x dspp %x pcc %x gc %x", seen = g_Pq, RegR(D.Mdss, REG_FORMAT),
+                  RegR(D.Mdss, DSPP(0)), RegR(D.Mdss, DSPP(0) + 0x1700), RegR(D.Mdss, DSPP(0) + 0x17C0));
             g_PendWin = w;
         }
     }
@@ -195,6 +212,7 @@ static VOID Flip(ULONG seg, ULONG64 ad, const ULONG *al, LONG64 id, ULONG flags,
 static NTSTATUS APIENTRY DSetSourceAddress(IN_CONST_HANDLE h, IN_CONST_PDXGKARG_SETVIDPNSOURCEADDRESS a)
 {
     UNREFERENCED_PARAMETER(h);
+    g_PlanePq = -1;
     Flip(a->PrimarySegment, a->PrimaryAddress.QuadPart, a->hAllocation, g_PendId, a->Flags.Value, "legacy");
     return STATUS_SUCCESS;
 }
@@ -212,6 +230,13 @@ static NTSTATUS APIENTRY DSetSourceAddress3(IN_CONST_HANDLE h, DXGKARG_SETVIDPNS
             continue;
         if (q->InputFlags.Enabled && q->ContextCount) {
             const DXGK_PRIMARYCONTEXTDATA *c = q->ppContextData[0];
+            if (g_Hdr) {
+                static LONG last = -1;
+                LONG cs = q->PlaneAttributes.ColorSpaceType;
+                if (cs != last)
+                    L("plane colour space %d, SDR white %u", last = cs, q->PlaneAttributes.SDRWhiteLevel);
+                g_PlanePq = cs == 12; /* RGB full PQ BT.2020 */
+            }
             Flip(c->SegmentId, c->SegmentAddress.QuadPart, c->hAllocation, q->PresentId, q->InputFlags.Value, "plane");
         } else {
             ONCE(12) L("plane 0 off id=%lld", q->PresentId);
@@ -238,6 +263,17 @@ static NTSTATUS APIENTRY DCheckPlanes(IN_CONST_HANDLE h, DXGKARG_CHECKMULTIPLANE
     UNREFERENCED_PARAMETER(h);
     a->Supported = FALSE;
     RtlZeroMemory(&a->ReturnInfo, sizeof a->ReturnInfo);
+    if (g_Hdr && a->PlaneCount == 1) { /* one full-screen picture: 8-bit or HDR10 */
+        const DXGK_MULTIPLANE_OVERLAY_ATTRIBUTES3 *p = &a->ppPlanes[0]->PlaneAttributes;
+        a->Supported = !a->ppPlanes[0]->LayerIndex && (p->ColorSpaceType == 0 || p->ColorSpaceType == 12) &&
+                       p->Rotation <= D3DDDI_ROTATION_IDENTITY && p->DstRect.right == UMI_W &&
+                       p->DstRect.bottom == UMI_H && p->SrcRect.right == UMI_W && p->SrcRect.bottom == UMI_H;
+        static LONG last = -1;
+        if (last != (LONG)p->ColorSpaceType * 2 + a->Supported) {
+            last = (LONG)p->ColorSpaceType * 2 + a->Supported;
+            L("layer check: colour space %d -> %d", p->ColorSpaceType, a->Supported);
+        }
+    }
     return STATUS_SUCCESS;
 }
 
@@ -334,8 +370,16 @@ static VOID PanelThread(PVOID c)
             ULONG m[9] = {0};
             for (ULONG i = 0; i < 3; ++i)
                 m[i * 4] = (t[i * 256 + 255] * 0x8000u + 32767) / 65535;
-            DpuMatrix(&D, on ? m : NULL);
-            RegW(D.Mdss, REG_FLUSH, 1u << 13);
+            for (ULONG i = 0; i < 3; ++i)
+                g_NightEnc[i] = on ? m[i * 4] : 0x8000;
+            if (g_PqNow) { /* the block holds the HDR conversion: night light is folded into it */
+                DspPcc(D.Mdss, 0, TRUE);
+                DspPcc(D.Mdss, 1, TRUE);
+                RegW(D.Mdss, REG_FLUSH, FLUSH_DSPP);
+            } else {
+                DpuMatrix(&D, on ? m : NULL);
+                RegW(D.Mdss, REG_FLUSH, 1u << 13);
+            }
             g_RampDone = v;
             ONCE(20) L("night light %u: r=%x g=%x b=%x mid=%x/%x/%x", on, m[0], m[4], m[8], t[128], t[384], t[640]);
         }
@@ -360,11 +404,56 @@ static VOID PanelStart(VOID)
     L("panel control -> %08x", st);
 }
 
+/* x^(1/2.2) for a channel gain x in 0..1: the y with y^11 = x^5 */
+static float Encoded(float x)
+{
+    float lo = 0, hi = 1, t = x * x * x * x * x;
+    for (int i = 0; i < 20; ++i) {
+        float y = (lo + hi) / 2, y2 = y * y, y4 = y2 * y2;
+        if (y4 * y4 * y2 * y > t)
+            hi = y;
+        else
+            lo = y;
+    }
+    return lo;
+}
+
+static float Unit(float x)
+{
+    return x > 0 ? x < 1 ? x : 1 : 0; /* also for "not a number" */
+}
+
 static VOID SetRamp(const D3DKMDT_GAMMA_RAMP *g)
 {
     KIRQL q;
     if (g->Type == D3DDDI_GAMMARAMP_UNINITIALIZED)
         return;
+    /* with HDR on offer Windows sends night light as a matrix and a curve on light: take what they make of white */
+    if (g->Type == D3DDDI_GAMMARAMP_MATRIX_3x4 && g->Data.pRaw) {
+        const D3DKMDT_3x4_COLORSPACE_TRANSFORM *x = g->Data.pRaw;
+        float lin[3], enc[3];
+        for (ULONG i = 0; i < 3; ++i) {
+            const float *r = x->ColorMatrix3x4[i];
+            float w = Unit((r[0] + r[1] + r[2] + r[3]) * x->ScalarMultiplier);
+            const D3DDDI_DXGI_RGB *e = &x->LookupTable1D[(ULONG)(w * 4095 + 0.5f)];
+            lin[i] = Unit(i == 0 ? e->Red : i == 1 ? e->Green : e->Blue);
+            enc[i] = Encoded(lin[i]);
+        }
+        ONCE(40) L("colour matrix: gains %u %u %u of 1000", (ULONG)(lin[0] * 1000), (ULONG)(lin[1] * 1000),
+                   (ULONG)(lin[2] * 1000));
+        if (!g_PanelOk)
+            return;
+        KeAcquireSpinLock(&g_RampLock, &q);
+        g_RampOn = TRUE;
+        for (ULONG i = 0; i < 3; ++i) {
+            g_Ramp[i * 256 + 255] = (USHORT)(enc[i] * 65535 + 0.5f);
+            g_NightLin[i] = (ULONG)(lin[i] * 0x8000 + 0.5f);
+        }
+        InterlockedIncrement(&g_RampGen);
+        KeReleaseSpinLock(&g_RampLock, q);
+        PanelKick();
+        return;
+    }
     if (g->Type != D3DDDI_GAMMARAMP_DEFAULT && (g->Type != D3DDDI_GAMMARAMP_RGB256x3x16 || !g->Data.pRgb256x3x16)) {
         L("ramp type %u ignored", g->Type);
         return;
@@ -375,6 +464,10 @@ static VOID SetRamp(const D3DKMDT_GAMMA_RAMP *g)
     g_RampOn = g->Type == D3DDDI_GAMMARAMP_RGB256x3x16;
     if (g_RampOn)
         RtlCopyMemory(g_Ramp, g->Data.pRgb256x3x16, sizeof g_Ramp);
+    for (ULONG i = 0; i < 3; ++i) { /* the same gain on light, for an HDR picture */
+        float e = g_RampOn ? g_Ramp[i * 256 + 255] / 65535.0f : 1;
+        g_NightLin[i] = (ULONG)(e * e * 0x8000 + 0.5f); /* gamma 2 is near enough */
+    }
     InterlockedIncrement(&g_RampGen);
     KeReleaseSpinLock(&g_RampLock, q);
     PanelKick();
@@ -620,8 +713,10 @@ static VOID Source(D3DKMDT_VIDPN_SOURCE_MODE *m, D3DDDIFORMAT f)
 
 static NTSTATUS SourceSet(const DXGK_VIDPN_INTERFACE *V, D3DKMDT_HVIDPN v, UINT id, BOOLEAN pin)
 {
-    static const D3DDDIFORMAT f[3] = {D3DDDIFMT_A8R8G8B8, D3DDDIFMT_X8R8G8B8,
-                                      D3DDDIFMT_A8B8G8R8}; /* RGBA too: DXGI gives games an empty mode list otherwise */
+    static const D3DDDIFORMAT f[5] = {D3DDDIFMT_A8R8G8B8, D3DDDIFMT_X8R8G8B8, D3DDDIFMT_A8B8G8R8,
+                                      /* only with HDR on offer. With 10-bit scanout and no FP16, Windows offers HDR
+                                       * only if there is an A2R10G10B10 mode (dxgkrnl, GetPreferredHdrPixelFormat) */
+                                      D3DDDIFMT_A2R10G10B10, D3DDDIFMT_A2B10G10R10}; /* RGBA too: DXGI gives games an empty mode list otherwise */
     D3DKMDT_HVIDPNSOURCEMODESET h;
     const DXGK_VIDPNSOURCEMODESET_INTERFACE *I;
     const D3DKMDT_VIDPN_SOURCE_MODE *p = NULL;
@@ -641,7 +736,7 @@ static NTSTATUS SourceSet(const DXGK_VIDPN_INTERFACE *V, D3DKMDT_HVIDPN v, UINT 
     st = V->pfnCreateNewSourceModeSet(v, id, &h, &I);
     if (!NT_SUCCESS(st))
         return st;
-    for (ULONG i = 0; i < (pin ? 1u : 3u); ++i) {
+    for (ULONG i = 0; i < (pin ? 1u : g_Hdr ? 5u : 3u); ++i) {
         st = I->pfnCreateNewModeInfo(h, &m);
         if (!NT_SUCCESS(st))
             break;
@@ -689,6 +784,8 @@ static NTSTATUS TargetSet(const DXGK_VIDPN_INTERFACE *V, D3DKMDT_HVIDPN v, UINT 
             break;
         Signal(&m->VideoSignalInfo, i ? 60 : 90);
         m->Preference = i && g_PanelOk ? D3DKMDT_MP_NOTPREFERRED : D3DKMDT_MP_PREFERRED;
+        if (g_Hdr) /* Windows offers HDR only for a target that can carry 10 bits */
+            m->WireFormatAndPreference.Rgb = D3DKMDT_BITS_PER_COMPONENT_08 | D3DKMDT_BITS_PER_COMPONENT_10;
         D3DKMDT_VIDEO_PRESENT_TARGET_MODE_ID mid = m->Id;
         st = I->pfnAddMode(h, m);
         if (!NT_SUCCESS(st)) {
@@ -733,7 +830,7 @@ static NTSTATUS AddPath(D3DKMDT_HVIDPNTOPOLOGY t, const DXGK_VIDPNTOPOLOGY_INTER
     p->ContentTransformation.RotationSupport.Offset0 = 1;
     p->VidPnTargetColorBasis = D3DKMDT_CB_SRGB;
     p->VidPnTargetColorCoeffDynamicRanges.FirstChannel = p->VidPnTargetColorCoeffDynamicRanges.SecondChannel =
-        p->VidPnTargetColorCoeffDynamicRanges.ThirdChannel = 8;
+        p->VidPnTargetColorCoeffDynamicRanges.ThirdChannel = g_Hdr ? 10 : 8;
     p->Content = D3DKMDT_VPPC_GRAPHICS;
     p->CopyProtection.CopyProtectionType = D3DKMDT_VPPMT_NOPROTECTION;
     p->GammaRamp.Type = D3DDDI_GAMMARAMP_DEFAULT;
@@ -845,7 +942,7 @@ static NTSTATUS APIENTRY DRecMonitor(IN_CONST_HANDLE h, IN_CONST_PDXGKARG_RECOMM
         Signal(&m->VideoSignalInfo, i ? 60 : 90);
         m->ColorBasis = D3DKMDT_CB_SRGB;
         m->ColorCoeffDynamicRanges.FirstChannel = m->ColorCoeffDynamicRanges.SecondChannel =
-            m->ColorCoeffDynamicRanges.ThirdChannel = 8;
+            m->ColorCoeffDynamicRanges.ThirdChannel = g_Hdr ? 10 : 8;
         m->ColorCoeffDynamicRanges.FourthChannel = 0;
         m->Origin = D3DKMDT_MCO_DRIVER;
         m->Preference = i && g_PanelOk ? D3DKMDT_MP_NOTPREFERRED : D3DKMDT_MP_PREFERRED;
@@ -915,7 +1012,53 @@ static NTSTATUS APIENTRY DCommit(IN_CONST_HANDLE h, IN_CONST_PDXGKARG_COMMITVIDP
     if (str >= UMI_PITCH)
         g_Pitch = str;
     if (fmt)
-        InterlockedExchange(&g_ModeRgba, fmt == D3DDDIFMT_A8B8G8R8);
+        InterlockedExchange(&g_ModeRgba, fmt == D3DDDIFMT_A8B8G8R8 || fmt == D3DDDIFMT_A2B10G10R10);
+    if (fmt) {
+        InterlockedExchange(&g_ModeTen, fmt == D3DDDIFMT_A2R10G10B10 || fmt == D3DDDIFMT_A2B10G10R10);
+        InterlockedExchange(&g_ModePq, 0); /* the signal is named by the plane or by SetTimingsFromVidPn */
+        g_PlanePq = -1;
+    }
+    return STATUS_SUCCESS;
+}
+
+/* The mode set of WDDM 2.2, used only with HDR on offer: it also names the signal to send (PQ BT.2020 or the usual) */
+static NTSTATUS APIENTRY DSetTimings(IN_CONST_HANDLE h, IN_OUT_PDXGKARG_SETTIMINGSFROMVIDPN a)
+{
+    DXGKARG_COMMITVIDPN c;
+    RtlZeroMemory(&c, sizeof c);
+    c.hFunctionalVidPn = a->hFunctionalVidPn;
+    c.AffectedVidPnSourceId = D3DDDI_ID_ALL;
+    NTSTATUS st = a->hFunctionalVidPn ? DCommit(h, &c) : STATUS_SUCCESS; /* none with every path off */
+    for (UINT i = 0; i < a->PathCount; ++i) {
+        DXGK_SET_TIMING_PATH_INFO *p = &a->pSetTimingPathInfo[i];
+        L("SetTimings target=%u flags %x colour space %u wire format %x link id %llu state %u -> %08x", p->VidPnTargetId,
+          p->InputFlags, p->OutputWireColorSpace, p->SelectedWireFormat.Value, p->TargetState.ConnectionChangeId,
+          (ULONG)p->TargetState.ConnectionStatus, st);
+        g_PlanePq = -1;
+        InterlockedExchange(&g_ModePq, p->Input.Active && p->OutputWireColorSpace == D3DDDI_OUTPUT_WIRE_COLOR_SPACE_G2084_P2020);
+        /* Windows fails the whole mode set unless each path reports its link: an id that is not zero and a
+         * "link configuration" status (dxgkrnl, CheckDdiSetTimingsViolationOnPathInfo). A removed path (update 3)
+         * must not say "succeeded" */
+        p->TargetState.TargetId = p->VidPnTargetId;
+        if (!p->TargetState.ConnectionChangeId)
+            p->TargetState.ConnectionChangeId = 1;
+        p->TargetState.ConnectionStatus = p->Input.VidPnPathUpdates == 3 ? 12 /* LinkConfigurationStarted */ : 14 /* ...Succeeded */;
+        p->OutputFlags = 0;
+    }
+    return st;
+}
+
+static NTSTATUS APIENTRY DContentType(IN_CONST_HANDLE h, IN_CONST_PDXGKARG_SETTARGETCONTENTTYPE a)
+{
+    UNREFERENCED_PARAMETER(h);
+    UNREFERENCED_PARAMETER(a);
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS APIENTRY DCopyProtection(IN_CONST_HANDLE h, IN_CONST_PDXGKARG_SETTARGETANALOGCOPYPROTECTION a)
+{
+    UNREFERENCED_PARAMETER(h);
+    UNREFERENCED_PARAMETER(a);
     return STATUS_SUCCESS;
 }
 
@@ -976,13 +1119,54 @@ static NTSTATUS DChildStatus(IN_CONST_PVOID c, INOUT_PDXGK_CHILD_STATUS s, IN_BO
     return STATUS_SUCCESS;
 }
 
+/* HDR trial, off unless the service key has UmiHdr = 1: tell Windows what the panel can show (an EDID with BT.2020
+ * and an HDR block; the panel itself has none) */
+static const UCHAR kEdid[256] = {
+    0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00, 0x55, 0xa9, 0x10, 0x0a, 0x01, 0x00, 0x00, 0x00,
+    0x01, 0x25, 0x01, 0x04, 0xb0, 0x07, 0x0f, 0x78, 0x02, 0x0f, 0x91, 0xae, 0x52, 0x43, 0xb0, 0x26,
+    0x0f, 0x50, 0x54, 0x00, 0x00, 0x00, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01,
+    0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x40, 0x65, 0x38, 0x78, 0x40, 0x24, 0x3c, 0x90, 0x10, 0x08,
+    0x44, 0x00, 0x47, 0x99, 0x00, 0x00, 0x00, 0x18, 0x80, 0x43, 0x38, 0x78, 0x40, 0x24, 0x3c, 0x90,
+    0x10, 0x08, 0x44, 0x00, 0x47, 0x99, 0x00, 0x00, 0x00, 0x18, 0x00, 0x00, 0x00, 0xfc, 0x00, 0x4d,
+    0x69, 0x31, 0x30, 0x20, 0x70, 0x61, 0x6e, 0x65, 0x6c, 0x0a, 0x20, 0x20, 0x00, 0x00, 0x00, 0x10,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x98,
+    0x02, 0x03, 0x0f, 0x00, 0xe3, 0x05, 0x80, 0x00, 0xe6, 0x06, 0x05, 0x01, 0x6a, 0x60, 0x03, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xc5,
+};
+
+static BOOLEAN ServiceFlag(PUNICODE_STRING path, PCWSTR name)
+{
+    OBJECT_ATTRIBUTES a;
+    UNICODE_STRING n;
+    HANDLE key;
+    ULONG got = 0;
+    UCHAR buf[sizeof(KEY_VALUE_PARTIAL_INFORMATION) + 4];
+    KEY_VALUE_PARTIAL_INFORMATION *v = (PVOID)buf;
+    InitializeObjectAttributes(&a, path, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
+    if (!NT_SUCCESS(ZwOpenKey(&key, KEY_READ, &a)))
+        return FALSE;
+    RtlInitUnicodeString(&n, name);
+    NTSTATUS st = ZwQueryValueKey(key, &n, KeyValuePartialInformation, v, sizeof buf, &got);
+    ZwClose(key);
+    return NT_SUCCESS(st) && v->Type == REG_DWORD && v->DataLength == 4 && *(ULONG *)v->Data == 1;
+}
+
 static NTSTATUS DDescriptor(IN_CONST_PVOID c, IN_ULONG u, INOUT_PDXGK_DEVICE_DESCRIPTOR d)
 {
     UNREFERENCED_PARAMETER(c);
-    UNREFERENCED_PARAMETER(d);
-    {
-        ONCE(10) L("QueryDeviceDescriptor uid=%u -> none", u);
+    if (g_Hdr && u == 0 && d->DescriptorOffset < sizeof kEdid) {
+        ULONG n = min(d->DescriptorLength, (ULONG)sizeof kEdid - d->DescriptorOffset);
+        RtlCopyMemory(d->DescriptorBuffer, kEdid + d->DescriptorOffset, n);
+        ONCE(10) L("QueryDeviceDescriptor offset=%u length=%u", d->DescriptorOffset, d->DescriptorLength);
+        return STATUS_SUCCESS;
     }
+    ONCE(10) L("QueryDeviceDescriptor uid=%u -> none", u);
     return STATUS_MONITOR_NO_DESCRIPTOR;
 }
 
@@ -1019,7 +1203,12 @@ static NTSTATUS APIENTRY WQueryAdapterInfo(IN_CONST_HANDLE h, IN_CONST_PDXGKARG_
     }
     if (!NT_SUCCESS(st))
         return st;
-    if (a->Type == DXGKQAITYPE_DRIVERCAPS) {
+    if (a->Type == DXGKQAITYPE_DISPLAY_DRIVERCAPS_EXTENSION && a->OutputDataSize >= 4) {
+        DXGK_DISPLAY_DRIVERCAPS_EXTENSION *x = a->pOutputData;
+        L("display caps extension %x", *(ULONG *)x);
+        if (g_Hdr)
+            x->HdrARGB10ScanoutSupport = 1;
+    } else if (a->Type == DXGKQAITYPE_DRIVERCAPS) {
         DXGK_DRIVERCAPS *c = a->pOutputData;
         const ULONG *w = a->pOutputData;
         for (ULONG i = 0; i + 8 <= a->OutputDataSize / 4; i += 8)
@@ -1036,6 +1225,12 @@ static NTSTATUS APIENTRY WQueryAdapterInfo(IN_CONST_HANDLE h, IN_CONST_PDXGKARG_
         c->FlipCaps.FlipOnVSyncMmIo = 1;
         c->MaxQueuedFlipOnVSync = 1;
         c->SupportNonVGA = TRUE;
+        L("colour transform caps %x", c->ColorTransformCaps.Value);
+        if (g_Hdr) {
+            c->ColorTransformCaps.Transform_3x4Matrix = 1;
+            c->ColorTransformCaps.Transform_3x4Matrix_WideColor = 1;
+            c->ColorTransformCaps.Transform_3x4Matrix_HighColor = 1;
+        }
         c->SupportSmoothRotation = TRUE;
         c->SupportDirectFlip = TRUE;
         c->SupportMultiPlaneOverlay = FALSE;
@@ -1730,6 +1925,64 @@ static ULONG SpeedSetting(VOID)
     return n;
 }
 
+/* GPU idle power-down, on unless UmiGpuIdle = 0. The port turns Qualcomm's idle settings off with three patched instructions; this puts
+ * Qualcomm's own back, in memory, before the driver starts: 1 = the two that switch the GMU's power-down between frames
+ * off, 2 = the graphics rail kept on after start. Value UmiGpuIdleOnce of the service applies to one start only (it is
+ * cleared first, so that a hang cannot repeat itself); UmiGpuIdle (default 3) to every start. */
+static ULONG ServiceNumber(PCWSTR name, BOOLEAN clear, ULONG missing)
+{
+    UNICODE_STRING v;
+    OBJECT_ATTRIBUTES oa;
+    HANDLE h;
+    extern PUNICODE_STRING g_Reg;
+    ULONG b[8], got, n = missing, zero = 0;
+    PKEY_VALUE_PARTIAL_INFORMATION i = (PVOID)b;
+    RtlInitUnicodeString(&v, name);
+    InitializeObjectAttributes(&oa, g_Reg, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
+    if (!NT_SUCCESS(ZwOpenKey(&h, KEY_ALL_ACCESS, &oa)))
+        return 0;
+    if (NT_SUCCESS(ZwQueryValueKey(h, &v, KeyValuePartialInformation, i, sizeof b, &got)) && i->Type == REG_DWORD)
+        n = *(ULONG *)i->Data;
+    if (clear && n) {
+        if (!NT_SUCCESS(ZwSetValueKey(h, &v, 0, REG_DWORD, &zero, sizeof zero)))
+            n = 0;
+        else
+            ZwFlushKey(h); /* fails this early in a start: the start guard covers a hang before the next write */
+    }
+    ZwClose(h);
+    return n;
+}
+
+static VOID PatchCode(PUCHAR at, ULONG from, ULONG to)
+{
+    if (*(ULONG *)at != from) {
+        L("idle: unexpected code %x at %p", *(ULONG *)at, at);
+        return;
+    }
+    PMDL m = IoAllocateMdl(at, 4, FALSE, FALSE, NULL);
+    if (!m)
+        return;
+    MmProbeAndLockPages(m, KernelMode, IoReadAccess); /* stays locked: a discarded page would come back patched */
+    PUCHAR w = MmMapLockedPagesSpecifyCache(m, KernelMode, MmCached, NULL, FALSE, NormalPagePriority | MdlMappingNoExecute);
+    if (!w || !NT_SUCCESS(MmProtectMdlSystemAddress(m, PAGE_READWRITE)))
+        return;
+    *(volatile ULONG *)w = to;
+    __asm__ volatile("dc cvau, %0\n dsb ish\n ic ivau, %1\n dsb ish\n isb" ::"r"(w), "r"(at) : "memory");
+    MmUnmapLockedPages(w, m);
+}
+
+static VOID IdlePatch(PUCHAR img)
+{
+    ULONG mode = ServiceNumber(L"UmiGpuIdleOnce", TRUE, 0) | ServiceNumber(L"UmiGpuIdle", FALSE, 3);
+    L("idle: power-down mode %u", mode);
+    if (mode & 1) {
+        PatchCode(img + 0x357C08, 0xD503201F, 0x1A890149);
+        PatchCode(img + 0x357C14, 0x2A0803EB, 0x1A88012B);
+    }
+    if (mode & 2)
+        PatchCode(img + 0x34FCC0, 0xD503201F, 0x97F35DC6);
+}
+
 static VOID SpeedThread(PVOID c)
 {
     PUCHAR img = c, dev = g_Adapter;
@@ -1737,7 +1990,8 @@ static VOID SpeedThread(PVOID c)
     PHYSICAL_ADDRESS pa;
     LARGE_INTEGER t;
     ULONG i, n, set = SpeedSetting(), low = 0, votes = 0, f[16];
-    ULONG64 last = 0, sum = 0, span = 0;
+    ULONG64 last = 0, sum = 0, span = 0, looked = 0;
+    ULONG samples = 0, off = 0, seen = 0;
     LONG64 q0 = 0;
     t.QuadPart = -50000000;
     KeDelayExecutionThread(KernelMode, FALSE, &t); /* 5 s: let the start finish */
@@ -1776,6 +2030,18 @@ static VOID SpeedThread(PVOID c)
             busy = (ULONG64)h << 32 | l;
         }
         KeReleaseMutex((PKMUTEX)(dev + 0x1950), FALSE);
+        if (on) { /* how often the graphics part is powered off: bits 6 and 7 of the GMU's status */
+            ULONG st = RegR(gmu, 0x340);
+            seen |= st;
+            ++samples;
+            if (st & 0xC0)
+                ++off;
+        }
+        if ((ULONG64)(q - looked) > 60ull * g_Qf && samples) {
+            L("idle: off in %u of %u looks, control %x, status bits %x", off, samples, RegR(gmu, 0x300), seen);
+            looked = q;
+            samples = off = seen = 0;
+        }
         if (!on) {
             last = 0;
             continue;
@@ -2135,6 +2401,22 @@ static NTSTATUS APIENTRY DLinkInfo(IN_CONST_HANDLE h, INOUT_PDXGKARG_UPDATEMONIT
     a->MonitorLinkInfo.Capabilities.Value = 0;
     RtlZeroMemory(&a->MonitorLinkInfo.DitheringSupport, sizeof a->MonitorLinkInfo.DitheringSupport);
     L("UpdateMonitorLinkInfo target=%u hints=%x", a->VideoPresentTargetId, a->MonitorLinkInfo.UsageHints.Value);
+    if (g_Hdr) {
+        a->MonitorLinkInfo.Capabilities.WideColorSpace = 1;
+        a->MonitorLinkInfo.Capabilities.HighColorSpace = 1;
+        a->MonitorLinkInfo.DitheringSupport.Rgb = D3DKMDT_BITS_PER_COMPONENT_10; /* the panel takes 8 */
+    }
+    return STATUS_SUCCESS;
+}
+
+/* with HDR on offer Windows sends night light here, as a colour matrix */
+static NTSTATUS APIENTRY DTargetGamma(IN_CONST_HANDLE h, IN_CONST_PDXGKARG_SETTARGETGAMMA a)
+{
+    UNREFERENCED_PARAMETER(h);
+    static LONG n;
+    if (InterlockedIncrement(&n) <= 20)
+        L("SetTargetGamma type %u", a->GammaRamp.Type);
+    SetRamp(&a->GammaRamp);
     return STATUS_SUCCESS;
 }
 
@@ -2143,6 +2425,7 @@ static NTSTATUS APIENTRY DColorimetry(IN_CONST_HANDLE h, D3DDDI_VIDEO_PRESENT_TA
     UNREFERENCED_PARAMETER(h);
     UNREFERENCED_PARAMETER(t);
     UNREFERENCED_PARAMETER(c);
+    L("SetTargetAdjustedColorimetry");
     return STATUS_SUCCESS;
 }
 
@@ -2189,6 +2472,7 @@ static NTSTATUS HookInit(PDRIVER_OBJECT drv, PUNICODE_STRING reg, PDRIVER_INITIA
     L("HookInit drv=%p version=%x", drv, d->Version);
     RtlCopyMemory(&O, d, FIELD_OFFSET(DRIVER_INITIALIZATION_DATA, DxgkDdiSetInterruptTargetPresentId));
 #define S(f, v) d->DxgkDdi##f = (PVOID)(v)
+    g_Hdr = ServiceFlag(reg, L"UmiHdr");
     S(AddDevice, WAdd);
     S(StartDevice, WStart);
     S(StopDevice, WStop);
@@ -2246,10 +2530,10 @@ static NTSTATUS HookInit(PDRIVER_OBJECT drv, PUNICODE_STRING reg, PDRIVER_INITIA
     S(GetMultiPlaneOverlayCaps, DPlaneCaps);
     S(GetPostCompositionCaps, DPostCaps);
     S(UpdateMonitorLinkInfo, DLinkInfo);
-    S(SetTimingsFromVidPn, 0);
-    S(SetTargetGamma, 0);
-    S(SetTargetContentType, 0);
-    S(SetTargetAnalogCopyProtection, 0);
+    S(SetTimingsFromVidPn, g_Hdr ? DSetTimings : 0); /* the only mode set that names the signal: HDR needs it */
+    S(SetTargetGamma, g_Hdr ? DTargetGamma : 0);
+    S(SetTargetContentType, g_Hdr ? DContentType : 0);
+    S(SetTargetAnalogCopyProtection, g_Hdr ? DCopyProtection : 0);
     S(SetTargetAdjustedColorimetry, DColorimetry);
     S(SetTargetAdjustedColorimetry2, 0);
     S(DisplayDetectControl, 0);
@@ -2558,6 +2842,7 @@ NTSTATUS MergedEntry(PDRIVER_OBJECT d, PUNICODE_STRING r)
             ZwClose(th);
     }
     L("merged driver at %p", img);
+    IdlePatch(img);
     if (NT_SUCCESS(PsCreateSystemThread(&th, THREAD_ALL_ACCESS, NULL, NULL, NULL, GoodThread, NULL)))
         ZwClose(th);
     L("video power...");
