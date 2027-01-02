@@ -1402,11 +1402,17 @@ static NTSTATUS BattSetInformation(_In_ PVOID Context, _In_ ULONG BatteryTag, _I
 /* ---- KMDF Callbacks ---- */
 EVT_WDF_TIMER BattTimerTick;
 
+#include "rtcclock.h"
+
 VOID BattTimerTick(_In_ WDFTIMER Timer)
 {
     PBATT_CTX c = GetBattCtx(WdfTimerGetParentObject(Timer));
     if (!InterlockedCompareExchange(&c->Running, 1, 1))
         return;
+
+    static ULONG ticks;
+    if (++ticks % (60000 / UMI_POLL_MS) == 0) /* once a minute */
+        RtcClock(c, FALSE);
 
     BOOLEAN notify = FALSE;
     UMI_BATT_SAMPLE prev, cur;
@@ -1463,13 +1469,15 @@ NTSTATUS BattPrepareHardware(_In_ WDFDEVICE Device, _In_ WDFCMRESLIST Raw, _In_ 
     UNREFERENCED_PARAMETER(Tr);
     PBATT_CTX c = GetBattCtx(Device);
     BattLogInit();
-    BattLog("=== UMI Battery KMDF v1.2.0.15 (USB-PD Sink + Ext 5V Boost GPIO12 + OTG + VCONN) PrepareHardware ===\n");
+    BattLog("=== UMI Battery KMDF v1.2.0.16 (USB-PD Sink + Ext 5V Boost GPIO12 + OTG + VCONN) PrepareHardware ===\n");
 
     NTSTATUS st = SpmiInit(c);
     if (!NT_SUCCESS(st)) {
         BattLog("batt: SpmiInit failed 0x%x\n", (ULONG)st);
         return st;
     }
+
+    RtcClock(c, TRUE);
 
     UMI_BATT_SAMPLE s;
     KeWaitForSingleObject(&c->Lock, Executive, KernelMode, FALSE, NULL);

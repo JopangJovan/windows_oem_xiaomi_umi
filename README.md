@@ -118,6 +118,7 @@ If HDR gives you a black or wrong picture, the driver can stop offering it: run 
 - Calls: the SIM must be in slot 1. Windows recordings use the top microphone; the bottom one is used for calls on the earpiece.
 - At the ear the screen turns black and ignores touches, but the display itself stays on.
 - Mobile data was tested with one operator on LTE (Indonesia, IPv4). 5G (non-standalone) is shown as 5G. A SIM with a PIN is not tested.
+- Date and time: the UEFI gives Windows none. The battery driver sets them at start-up from the power chip's clock, once Windows has had the right date from the network one time.
 - AV1 video is decoded by the CPU.
 - No TPM: it would have to run inside the phone's TrustZone, which only accepts firmware signed by Xiaomi, and Xiaomi's firmware has none.
 - Wireless charging gave at most 1.8 W in tests (6 V, 0.28 A), less than the phone uses with the screen on. Above that it stalled. More than about 4 W would need the protocol of the receiver chip, which is not done.

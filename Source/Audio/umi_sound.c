@@ -358,10 +358,43 @@ static BOOLEAN amp_wait(u32 ms)
 static KMUTEX g_amp_lock;
 static u32 g_amp_users;
 
+/* After a fault or a failed start the amplifiers are off and stay off: load them again, at most 3 times in 10 minutes
+ * (a real fault must not loop). With g_amp_lock held. */
+static BOOLEAN amp_reload(void)
+{
+    static ULONGLONG from;
+    static u32 count;
+    ULONGLONG now = KeQueryInterruptTime();
+    if (now - from > 6000000000ULL) {
+        from = now;
+        count = 0;
+    }
+    if (count >= 3)
+        return FALSE;
+    umi_log("sound: amplifiers dropped out, loading them again (%u)\n", ++count);
+    umi_speaker_shutdown();
+    return umi_speaker_prepare() && umi_speaker_start();
+}
+
+/* during playback */
+static BOOLEAN amp_check(void)
+{
+    if (umi_speaker_healthy())
+        return TRUE;
+    KeWaitForSingleObject(&g_amp_lock, Executive, KernelMode, FALSE, NULL);
+    BOOLEAN ok = umi_speaker_healthy() || amp_reload();
+    KeReleaseMutex(&g_amp_lock, FALSE);
+    if (ok)
+        InterlockedExchange(&g_vol_dirty, 1);
+    return ok;
+}
+
 static BOOLEAN amp_get(void)
 {
     KeWaitForSingleObject(&g_amp_lock, Executive, KernelMode, FALSE, NULL);
-    BOOLEAN ok = g_amp_users || umi_speaker_start();
+    BOOLEAN ok = g_amp_users ? umi_speaker_healthy() : umi_speaker_start();
+    if (!ok)
+        ok = amp_reload();
     if (ok)
         g_amp_users++;
     KeReleaseMutex(&g_amp_lock, FALSE);
@@ -607,7 +640,7 @@ static void PlaybackThread(PVOID ctx)
         }
         if (++health_ticks >= 500) {
             health_ticks = 0;
-            if (!umi_speaker_healthy())
+            if (!amp_check())
                 break;
         }
         umi_sleep_ms(2);

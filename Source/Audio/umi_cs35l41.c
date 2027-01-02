@@ -27,6 +27,9 @@ static u32 g_halo_xm[2], g_cspl_xm[2];
 static BOOLEAN g_unit_cal[2];
 static BOOLEAN g_output_ready, g_output_on, g_reset_asserted;
 static u32 g_volume_atten = 320; /* -40 dB initial */
+static u32 g_bit_us = 1;         /* half a bus clock; 5 = the slow speed, after an error */
+static KMUTEX g_bus_lock;        /* playback and a call both talk to the amplifiers */
+static BOOLEAN g_bus_lock_ready;
 
 static u32 le32(const u8 *p)
 {
@@ -40,8 +43,7 @@ static u32 be32(const u8 *p)
 
 static void i2c_line(u32 pin, BOOLEAN release)
 {
-    umi_wr32(g_tlmm_north, GPIO_IO(pin), 0);
-    umi_wr32(g_tlmm_north, GPIO_CFG(pin), release ? 0 : CFG_OUTPUT);
+    umi_wr32(g_tlmm_north, GPIO_CFG(pin), release ? 0 : CFG_OUTPUT); /* the output value is 0 since i2c_take */
 }
 
 static BOOLEAN i2c_level(u32 pin)
@@ -55,6 +57,7 @@ static BOOLEAN i2c_take(void)
     for (u32 i = 0; i < 2; i++) {
         g_saved_cfg[i] = umi_rd32(g_tlmm_north, GPIO_CFG(pins[i]));
         g_saved_io[i] = umi_rd32(g_tlmm_north, GPIO_IO(pins[i]));
+        umi_wr32(g_tlmm_north, GPIO_IO(pins[i]), 0);
     }
     i2c_line(UMI_I2C_SDA, TRUE);
     i2c_line(UMI_I2C_SCL, TRUE);
@@ -102,11 +105,11 @@ static void i2c_stop(void)
 static BOOLEAN i2c_bit(BOOLEAN out)
 {
     i2c_line(UMI_I2C_SDA, out);
-    umi_spin_us(5);
+    umi_spin_us(g_bit_us);
     i2c_line(UMI_I2C_SCL, TRUE);
-    for (u32 w = 0; !i2c_level(UMI_I2C_SCL) && w < 100; w++)
-        umi_spin_us(5);
-    umi_spin_us(5);
+    for (u32 w = 0; !i2c_level(UMI_I2C_SCL) && w < 500; w++)
+        umi_spin_us(1);
+    umi_spin_us(g_bit_us);
     BOOLEAN in = i2c_level(UMI_I2C_SDA);
     i2c_line(UMI_I2C_SCL, FALSE);
     return in;
@@ -128,9 +131,9 @@ static u8 i2c_read_byte(BOOLEAN more)
     return b;
 }
 
-static BOOLEAN cs_bytes(u8 addr, u32 reg, u8 *bytes, u32 len, BOOLEAN write)
+static BOOLEAN cs_bytes_once(u8 addr, u32 reg, u8 *bytes, u32 len, BOOLEAN write)
 {
-    if (len == 0 || len > 60 || (len & 3) || (reg & 3) || !i2c_take())
+    if (!i2c_take())
         return FALSE;
     i2c_start();
     BOOLEAN ack = i2c_write_byte((u8)(addr << 1));
@@ -149,6 +152,25 @@ static BOOLEAN cs_bytes(u8 addr, u32 reg, u8 *bytes, u32 len, BOOLEAN write)
     i2c_stop();
     i2c_give();
     return ack;
+}
+
+/* One lost message must not end the sound: try again, slower. */
+static BOOLEAN cs_bytes(u8 addr, u32 reg, u8 *bytes, u32 len, BOOLEAN write)
+{
+    if (len == 0 || len > 60 || (len & 3) || (reg & 3))
+        return FALSE;
+    BOOLEAN ok = FALSE;
+    KeWaitForSingleObject(&g_bus_lock, Executive, KernelMode, FALSE, NULL);
+    for (u32 n = 0; n < 4 && !ok; n++) {
+        if (n) {
+            g_bit_us = 5;
+            umi_sleep_ms(2);
+            umi_log("cs35l41: amp 0x%x reg 0x%x: again (%u)\n", addr, reg, n);
+        }
+        ok = cs_bytes_once(addr, reg, bytes, len, write);
+    }
+    KeReleaseMutex(&g_bus_lock, FALSE);
+    return ok;
 }
 
 static BOOLEAN cs_read(u8 addr, u32 reg, u32 *val)
@@ -187,8 +209,14 @@ static BOOLEAN cs_memory(u8 addr, u32 reg, const u8 *data, u32 len)
         if (n > sizeof(chunk))
             n = sizeof(chunk);
         RtlCopyMemory(chunk, data + done, n);
-        if (!cs_bytes(addr, reg + done, chunk, n, TRUE) || !cs_bytes(addr, reg + done, rb, n, FALSE) ||
-            RtlCompareMemory(chunk, rb, n) != n) {
+        BOOLEAN ok = FALSE;
+        for (u32 again = 0; again < 2 && !ok; again++) {
+            ok = cs_bytes(addr, reg + done, chunk, n, TRUE) && cs_bytes(addr, reg + done, rb, n, FALSE) &&
+                 RtlCompareMemory(chunk, rb, n) == n;
+            if (!ok)
+                g_bit_us = 5;
+        }
+        if (!ok) {
             umi_log("cs35l41: amp 0x%x memory verify failed at 0x%x\n", addr, reg + done);
             return FALSE;
         }
@@ -560,6 +588,11 @@ BOOLEAN umi_speaker_healthy(void)
 
 BOOLEAN umi_speaker_prepare(void)
 {
+    ULONGLONG from = KeQueryInterruptTime();
+    if (!g_bus_lock_ready) {
+        KeInitializeMutex(&g_bus_lock, 0);
+        g_bus_lock_ready = TRUE;
+    }
     if (!g_tlmm_north) {
         g_tlmm_north = (volatile u8 *)umi_map_io(UMI_TLMM_NORTH_PHYS, UMI_TLMM_SIZE, FALSE);
         if (!g_tlmm_north)
@@ -585,7 +618,8 @@ BOOLEAN umi_speaker_prepare(void)
     g_output_on = FALSE;
     g_reset_asserted = FALSE;
     g_output_ready = TRUE;
-    umi_log("cs35l41: both amps prepared and protected\n");
+    umi_log("cs35l41: both amps prepared and protected in %u ms, bus %u us\n",
+            (u32)((KeQueryInterruptTime() - from) / 10000), g_bit_us);
     return TRUE;
 }
 

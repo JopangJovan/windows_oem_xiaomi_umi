@@ -1146,7 +1146,7 @@ static u32 umi_bt_hw_drain_fifo_locked(PFDO_CONTEXT fdo)
     return added;
 }
 
-/* ---- UART6 ISR, DPC & 1ms Fallback Poll Timer ---- */
+/* ---- UART6 ISR, DPC & fallback poll timer ---- */
 static BOOLEAN EvtInterruptIsr(WDFINTERRUPT Interrupt, ULONG MessageID)
 {
     UNREFERENCED_PARAMETER(MessageID);
@@ -1532,8 +1532,8 @@ static NTSTATUS EvtDeviceD0Entry(WDFDEVICE Device, WDF_POWER_DEVICE_STATE Previo
         wr32(fdo->Uart, SE_GENI_S_IRQ_CLEAR, 0xFFFFFFFFu);
         wr32(fdo->Uart, SE_GENI_S_IRQ_EN, S_RX_FIFO_WATERMARK_EN | S_RX_FIFO_LAST_EN);
         uart_start_rx(fdo);
-        WdfTimerStart(fdo->RxPollTimer, WDF_REL_TIMEOUT_IN_MS(1));
-        bt_log("D0Entry: UART6 RX IRQ + 1ms poll timer enabled (prev=%u)", (u32)PreviousState);
+        WdfTimerStart(fdo->RxPollTimer, WDF_REL_TIMEOUT_IN_MS(500));
+        bt_log("D0Entry: UART6 RX IRQ enabled, poll every 500 ms (prev=%u)", (u32)PreviousState);
     }
     return STATUS_SUCCESS;
 }
@@ -1645,7 +1645,10 @@ static NTSTATUS EvtDriverDeviceAdd(WDFDRIVER Driver, PWDFDEVICE_INIT DeviceInit)
 
     /* 1ms periodic RX poll fallback timer */
     WDF_TIMER_CONFIG tcfg;
-    WDF_TIMER_CONFIG_INIT_PERIODIC(&tcfg, EvtRxPollTimer, 1);
+    /* only a safety net for a lost interrupt (it never found data in use): seldom, and Windows may delay it, so that
+     * it does not keep waking the processor in standby */
+    WDF_TIMER_CONFIG_INIT_PERIODIC(&tcfg, EvtRxPollTimer, 500);
+    tcfg.TolerableDelay = 500;
     WDF_OBJECT_ATTRIBUTES tattrs;
     WDF_OBJECT_ATTRIBUTES_INIT(&tattrs);
     tattrs.ParentObject = device;

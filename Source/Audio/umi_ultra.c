@@ -534,6 +534,8 @@ void umi_ultra_init(void)
 
 void umi_ultra_exit(void)
 {
+    if (!g_prox_cb) /* init did not run: the event is not set up either (a driver update stopped Windows here) */
+        return;
     if (g_prox_reg) {
         ExUnregisterCallback(g_prox_reg);
         g_prox_reg = NULL;
