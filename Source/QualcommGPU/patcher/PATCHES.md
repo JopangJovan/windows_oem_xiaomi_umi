@@ -1,6 +1,6 @@
 # qcdx8280 (Adreno 690) to Adreno 650: every patch
 
-Qualcomm's Windows driver `qcdx8280` 30.0.4375.5500 is made for the Adreno 690 in the SC8280XP. These are all the changes that make it run on the Adreno 650 of the Xiaomi Mi 10 (umi, SM8250). This list matches revision 5665.
+Qualcomm's Windows driver `qcdx8280` 30.0.4375.5500 is made for the Adreno 690 in the SC8280XP. These are all the changes that make it run on the Adreno 650 of the Xiaomi Mi 10 (umi, SM8250). This list matches revision 5667.
 
 `patch_qcdx8280_umi.py` in this folder applies the same list, with the same IDs:
 
@@ -69,7 +69,7 @@ Patching alone is not enough for a working screen. It also needs these, each sta
 
 ## qcdxkm8280.sys
 
-**Appended block:** 365056 bytes at file offset `0x32e400` (where Qualcomm's signature was), RVA `0x3f3000`, SHA-256 `5fc4496348aa374c8490c6c85d94b1c7955604bb396e79156138d51e62440cca`. This is our own code (display, video translation, video power, GPU power), built from `gpu-port/umi-display/umi-display.c`, `gpu-port/umi-cpufreq/vidpwr.c` and `gpu-port/gpu-power/pipagpu.c` by `build_merged.py` and joined by `merge_pe.py`. The script carries it inside.
+**Appended block:** 365056 bytes at file offset `0x32e400` (where Qualcomm's signature was), RVA `0x3f3000`, SHA-256 `4ac56a64c73c8efad3738e32903cb92ebc622f1157e9341bd63e4743ccb1db26`. This is our own code (display, video translation, video power, GPU power), built from `gpu-port/umi-display/umi-display.c`, `gpu-port/umi-cpufreq/vidpwr.c` and `gpu-port/gpu-power/pipagpu.c` by `build_merged.py` and joined by `merge_pe.py`. The script carries it inside.
 
 ### Our helper code in the same file
 
@@ -1616,7 +1616,7 @@ RVA       old       new       new code
 
 ```diff
 - DriverVer = 07/16/2025,30.0.4375.5500
-+ DriverVer = 12/25/2026,30.0.4375.5665
++ DriverVer = 12/25/2026,30.0.4375.5667
 
 + QCDX.Files.Zap = 12
 
@@ -1675,7 +1675,7 @@ RVA       old       new       new code
 
 Meaning of the new settings: use the extension file, memory layout for this phone's RAM, 1152 KB tile memory, no tiled desktop surface, no ACD, no compressed surfaces. The two hardware lines make Windows match this driver to the GPU that our UEFI describes.
 
-## Known limits of revision 5665
+## Known limits of revision 5667
 
 - Direct3D 11 is patched for ARM64, x64, 32-bit ARM and x86 programs (32-bit since revision 5621). Tested: 27 drawing features per type and an Aquarium-like scene, pictures identical to the ARM64 driver. 32-bit programs (x86 and ARM32) have Direct3D 12 since revision 5625/5626.
 - Direct3D 12 is on again since revision 5588 (ARM64 and x64 programs, feature level 12_1). Tested: own test programs in all drawing modes Minecraft Bedrock (menu 90 fps on 5614; a world with Vibrant Visuals was last tested on an older revision) and Minecraft Java 26.4.1 through Mesa Dozen (Vulkan). Not tested: other games, tiled resources.

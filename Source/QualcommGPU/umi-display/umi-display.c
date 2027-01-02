@@ -9,7 +9,7 @@
 #include <ntstrsafe.h>
 #include "dsi.h"
 #include "panel90.h"
-static BOOLEAN g_Hdr; /* UmiHdr of the service: offer HDR */
+static BOOLEAN g_Hdr; /* offer HDR (on unless UmiHdr of the service is 0); Windows' own "Use HDR" switches it on */
 #define QCDX_SLOT_RVA 0x2E7E00u
 #define SEG_MAX       8u
 #ifndef LOGNAME
@@ -1124,7 +1124,7 @@ static NTSTATUS DChildStatus(IN_CONST_PVOID c, INOUT_PDXGK_CHILD_STATUS s, IN_BO
     return STATUS_SUCCESS;
 }
 
-/* HDR trial, off unless the service key has UmiHdr = 1: tell Windows what the panel can show (an EDID with BT.2020
+/* HDR, offered unless the service key has UmiHdr = 0: tell Windows what the panel can show (an EDID with BT.2020
  * and an HDR block; the panel itself has none) */
 static const UCHAR kEdid[256] = {
     0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00, 0x55, 0xa9, 0x10, 0x0a, 0x01, 0x00, 0x00, 0x00,
@@ -1145,7 +1145,7 @@ static const UCHAR kEdid[256] = {
     0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xc5,
 };
 
-static BOOLEAN ServiceFlag(PUNICODE_STRING path, PCWSTR name)
+static BOOLEAN ServiceFlag(PUNICODE_STRING path, PCWSTR name, BOOLEAN absent)
 {
     OBJECT_ATTRIBUTES a;
     UNICODE_STRING n;
@@ -1155,10 +1155,12 @@ static BOOLEAN ServiceFlag(PUNICODE_STRING path, PCWSTR name)
     KEY_VALUE_PARTIAL_INFORMATION *v = (PVOID)buf;
     InitializeObjectAttributes(&a, path, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
     if (!NT_SUCCESS(ZwOpenKey(&key, KEY_READ, &a)))
-        return FALSE;
+        return absent;
     RtlInitUnicodeString(&n, name);
     NTSTATUS st = ZwQueryValueKey(key, &n, KeyValuePartialInformation, v, sizeof buf, &got);
     ZwClose(key);
+    if (st == STATUS_OBJECT_NAME_NOT_FOUND)
+        return absent;
     return NT_SUCCESS(st) && v->Type == REG_DWORD && v->DataLength == 4 && *(ULONG *)v->Data == 1;
 }
 
@@ -2506,7 +2508,7 @@ static NTSTATUS HookInit(PDRIVER_OBJECT drv, PUNICODE_STRING reg, PDRIVER_INITIA
     L("HookInit drv=%p version=%x", drv, d->Version);
     RtlCopyMemory(&O, d, FIELD_OFFSET(DRIVER_INITIALIZATION_DATA, DxgkDdiSetInterruptTargetPresentId));
 #define S(f, v) d->DxgkDdi##f = (PVOID)(v)
-    g_Hdr = ServiceFlag(reg, L"UmiHdr");
+    g_Hdr = ServiceFlag(reg, L"UmiHdr", TRUE);
     S(AddDevice, WAdd);
     S(StartDevice, WStart);
     S(StopDevice, WStop);

@@ -76,7 +76,7 @@ The drivers in `Drivers/` are the versions that run on the test phone (2027-01-0
 | 🧠 NPU (Hexagon 698)         | Runs programs made for it, among them TensorFlow Lite image models ([test program](Source/NPU/tflite/README.md)). | ✅  |
 | 🖥️ 90 Hz AMOLED             |                                                  | ✅ |
 | 🎮 DirectX 12                |                                                  | ✅ |
-| 🌈 HDR                       | Off until you allow it, [see below](#hdr). Night light works with it | ✅  |
+| 🌈 HDR                       | Off by default, turn it on in Settings ([more](#hdr)). Night light works with it | ✅  |
 | 📡 5G                        | Windows shows 5G where the network offers it (non-standalone) | ✅  |
 | ⚡ USB-PD fast charging      | 9 V, 2 A                                         | ✅ |
 | 🔋 Wireless charging         | Under 2 W so far, the battery still drains       | ⚠️ |
@@ -85,11 +85,11 @@ The drivers in `Drivers/` are the versions that run on the test phone (2027-01-0
 
 ## HDR
 
-HDR is off until you allow it. In an administrator terminal run this, then restart:
+HDR is off by default. Turn it on in Settings > System > Display > HDR > Use HDR. It was tried on one phone, on the built-in screen.
 
-    reg add HKLM\SYSTEM\CurrentControlSet\Services\QCDX /v UmiHdr /t REG_DWORD /d 1 /f
+If HDR gives you a black or wrong picture, the driver can stop offering it: run this in an administrator terminal and restart (delete the value to offer it again):
 
-Then turn on Settings > System > Display > HDR > Use HDR. To undo, set the value to 0 and restart. It was tried on one phone, on the built-in screen.
+    reg add HKLM\SYSTEM\CurrentControlSet\Services\QCDX /v UmiHdr /t REG_DWORD /d 0 /f
 
 ## Before you install
 
