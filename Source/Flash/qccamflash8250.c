@@ -3,8 +3,8 @@
  * Xiaomi Mi 10: camera light (two LEDs on the PM8150L) as a Windows lamp (lamp.h, Windows.Devices.Lights.Lamp).
  *
  * Our own driver, not Qualcomm's. It has the name and the device id of Qualcomm's flash driver because it does the same
- * job; Qualcomm's one is a Windows lamp only together with its complete camera driver set. Continuous light only, no
- * camera flash. Register order as recorded in Android (leds-qpnp-flash-v2, torch 0 + 1). The connection to qcspmi comes from _CRS and
+ * job; Qualcomm's one is a Windows lamp only together with its complete camera driver set. Continuous light for the
+ * lamp, and a short flash for our camera driver (IOCTL_UMI_FLASH). Register order as recorded in Android (leds-qpnp-flash-v2, torch 0 + 1). The connection to qcspmi comes from _CRS and
  * reaches only the flash block of the PMIC (slave 5, 0xd300).
  */
 #define INITGUID
@@ -39,11 +39,18 @@ typedef struct {
 #define MODULE_ON     0x80u
 #define BOTH_LEDS     0x03u
 #define STEPS_MAX     12u /* 12.5 mA per step: 150 mA per LED at 100 % (Android allows 300 mA) */
+/* Camera flash: 500 mA per LED (Android uses 1000), cut off by the PMIC's own timer after 0.8 s even if nothing else
+ * switches it off, and not more often than every 2 s */
+#define IOCTL_UMI_FLASH CTL_CODE(FILE_DEVICE_UNKNOWN, 0x800, METHOD_BUFFERED, FILE_ANY_ACCESS)
+#define FLASH_STEPS     40u
+#define FLASH_TIMER     (0x80u | (800u / 10u - 1u))
+#define FLASH_GAP       20000000ULL
 
 typedef struct {
     WDFIOTARGET Spmi;
     BOOLEAN Lit;
     UCHAR Percent;
+    ULONGLONG Flashed; /* time of the last flash */
 } FLASH_CTX, *PFLASH_CTX;
 WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(FLASH_CTX, Ctx)
 
@@ -129,6 +136,31 @@ static NTSTATUS LampOn(PFLASH_CTX c)
     return st;
 }
 
+static NTSTATUS Flash(PFLASH_CTX c)
+{
+    ULONGLONG now = KeQueryInterruptTime();
+    if (c->Flashed && now - c->Flashed < FLASH_GAP)
+        return STATUS_DEVICE_BUSY;
+    c->Flashed = now;
+    LampOff(c); /* the timer starts when a channel is switched on */
+    NTSTATUS st = RegWrite(c, REG_IRES, 0);
+    for (UCHAR led = 0; led < 2 && NT_SUCCESS(st); led++) {
+        st = RegWrite(c, REG_STROBE + led, STROBE_SW);
+        if (NT_SUCCESS(st))
+            st = RegWrite(c, REG_TIMER + led, FLASH_TIMER); /* the cut-off before the current */
+        if (NT_SUCCESS(st))
+            st = RegWrite(c, REG_CURRENT + led, FLASH_STEPS - 1u);
+    }
+    if (NT_SUCCESS(st))
+        st = RegWrite(c, REG_MODULE, MODULE_ON);
+    if (NT_SUCCESS(st))
+        st = RegWrite(c, REG_CHANNELS, BOTH_LEDS);
+    c->Lit = TRUE;
+    if (!NT_SUCCESS(st))
+        LampOff(c);
+    return st;
+}
+
 static VOID EvtIoctl(WDFQUEUE q, WDFREQUEST r, size_t out_len, size_t in_len, ULONG code)
 {
     PFLASH_CTX c = Ctx(WdfIoQueueGetDevice(q));
@@ -137,8 +169,20 @@ static VOID EvtIoctl(WDFQUEUE q, WDFREQUEST r, size_t out_len, size_t in_len, UL
     NTSTATUS st;
     BOOLEAN set = code == IOCTL_LAMP_SET_MODE || code == IOCTL_LAMP_SET_INTENSITY_WHITE ||
                   code == IOCTL_LAMP_SET_EMITTING_LIGHT;
-    UNREFERENCED_PARAMETER(out_len);
     UNREFERENCED_PARAMETER(in_len);
+
+    if (code == IOCTL_UMI_FLASH) {
+        UCHAR *status = NULL; /* two bytes, if asked for: the flash block's status while it is lit */
+        st = Flash(c);
+        if (NT_SUCCESS(st) && out_len >= 2 && NT_SUCCESS(WdfRequestRetrieveOutputBuffer(r, 2, (PVOID *)&status, NULL))) {
+            RegRead(c, REG_STATUS1, &status[0]);
+            RegRead(c, REG_STATUS2, &status[1]);
+            WdfRequestCompleteWithInformation(r, st, 2);
+            return;
+        }
+        WdfRequestComplete(r, st);
+        return;
+    }
 
     switch (code) {
     case IOCTL_LAMP_GET_CAPABILITIES_WHITE: need = sizeof(LAMP_CAPABILITIES_WHITE); break;

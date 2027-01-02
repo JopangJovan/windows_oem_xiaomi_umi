@@ -561,6 +561,31 @@ void umi_speaker_quiesce(void)
     g_output_ready = FALSE;
 }
 
+/* One amplifier's status words, logged when they change: events (0x10010..), present state (0x10090..), power, and the
+ * speaker protection's first words. Events are cleared so that the next one shows again. For crackling that raises no
+ * fault. */
+static void cs_status(u32 i)
+{
+    static u32 last[2][12];
+    u8 a = i ? 0x42 : 0x40;
+    u32 v[12] = {0};
+    for (u32 n = 0; n < 4; n++) {
+        cs_read(a, 0x10010 + n * 4, &v[n]);
+        cs_read(a, 0x10090 + n * 4, &v[4 + n]);
+    }
+    cs_read(a, 0x2014, &v[8]);
+    for (u32 n = 0; n < 3; n++)
+        cs_read(a, g_cspl_xm[i] + n * 4, &v[9 + n]);
+    for (u32 n = 0; n < 4; n++)
+        if (v[n])
+            cs_write(a, 0x10010 + n * 4, v[n]);
+    if (RtlCompareMemory(v, last[i], sizeof v) == sizeof v)
+        return;
+    RtlCopyMemory(last[i], v, sizeof v);
+    umi_log("cs35l41: amp 0x%x status %x %x %x %x raw %x %x %x %x pwr %x cspl %x %x %x\n", a, v[0], v[1], v[2], v[3], v[4],
+            v[5], v[6], v[7], v[8], v[9], v[10], v[11]);
+}
+
 BOOLEAN umi_speaker_healthy(void)
 {
     if (!g_output_ready || g_reset_asserted)
@@ -582,6 +607,8 @@ BOOLEAN umi_speaker_healthy(void)
             umi_speaker_quiesce();
             return FALSE;
         }
+        if (g_output_on)
+            cs_status(i);
     }
     return TRUE;
 }

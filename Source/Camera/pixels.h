@@ -7,5 +7,7 @@ void pixels_shade_matrix(short *const in[3], unsigned short *const linear[3], un
 void pixels_yuv(unsigned char *const rgb[3], unsigned char *line, unsigned char *uv, unsigned width, unsigned saturation);
 void pixels_smooth(const unsigned char *up, const unsigned char *line, const unsigned char *down, unsigned char *to,
                    unsigned width, unsigned step, unsigned reach, int threshold);
+void pixels_sharpen(const unsigned char *up, const unsigned char *line, const unsigned char *down, unsigned char *to,
+                    unsigned width);
 void pixels_blend(unsigned char *line, unsigned char *old, unsigned char *uv, unsigned char *old_uv, unsigned width,
                   int have_previous, int limit_value, int new_share, int motion_limit);

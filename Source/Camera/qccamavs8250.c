@@ -18,6 +18,7 @@
 
 #define TAG 'maCU'
 #include "isp.h"
+#include "photo.h"
 
 struct device {
     struct cam hw;
@@ -29,6 +30,9 @@ struct device {
     PKSPIN still;
     BOOLEAN video_run, still_run; /* either pin runs the capture; neither changes while the thread does */
     ULONG still_width, still_height, shot, shot_wait;
+    ULONG pulse;             /* flash: frames until the one it lights is ready */
+    ULONG64 before_flash;    /* the exposure to go back to */
+    ULONG torch_level;       /* brightness before the flash */
     volatile LONG trigger;
     ULONGLONG flash;            /* KSCAMERA_EXTENDEDPROP_FLASH_* chosen by the app */
     HANDLE lamp;                /* open while the LEDs are lit */
@@ -40,19 +44,21 @@ struct device {
     LONG focus_direction;
     ULONG64 focus_score, focus_locked, light_locked, score_before, focus_sum, focus_origin_score;
     ULONG focus_origin, focus_samples;
-    BOOLEAN focusing, focus_turned;
+    BOOLEAN focusing, focus_turned, sweeping, swept;
+    ULONG64 score_low, score_high; /* of the positions of one search */
 };
 
 static void lens(struct device *d, ULONG position)
 {
     d->focus = position;
-    d->focus_wait = 3; /* frames until the picture shows the new position */
+    d->focus_wait = 2; /* frames until the picture shows the new position */
     focus_write(d->hw.cci, d->hw.sn, 0x00, position, 2);
 }
 
 #define FOCUS_COARSE 0xC00u
 #define FOCUS_FINE 0x400u
 #define FOCUS_MIDDLE 0x5000u
+#define FOCUS_SWEEP 0x1800u /* step of a scan over the whole range */
 
 static void focus_search(struct device *d)
 {
@@ -64,6 +70,9 @@ static void focus_search(struct device *d)
     d->focus_score = d->focus_origin_score = 0;
     d->focus_worse = d->focus_samples = 0;
     d->focus_sum = 0;
+    d->sweeping = d->swept = FALSE;
+    d->score_low = ~0ull;
+    d->score_high = 0;
 }
 
 /* one more step the current way; FALSE at the end of the lens's range */
@@ -77,9 +86,9 @@ static BOOLEAN focus_next(struct device *d, ULONG from)
     return TRUE;
 }
 
-/* Small steps from where the lens is toward more contrast, never a sweep of the whole range: coarse steps (the other
-   way if the first way gets no better), then fine ones around the best. Again when the picture has changed and then
-   holds still. */
+/* Small steps from where the lens is toward more contrast: coarse steps (the other way if the first way gets no better),
+   then fine ones around the best. If all of them look alike (very blurred: no slope to follow), one scan of the whole
+   range. Again when the picture has changed and then holds still. */
 static void autofocus(struct device *d)
 {
     ULONG64 light = d->light, score = light ? d->contrast * 1000 / light : 0;
@@ -110,18 +119,39 @@ static void autofocus(struct device *d)
         d->focus_changed = changed ? d->focus_changed + 1 : 0;
         d->focus_still = score * 10 > before * 9 && score * 10 < before * 11 ? d->focus_still + 1 : 0;
         /* in the dark the measure is mostly grain: leave the lens alone */
-        if (d->level >= 60 && d->focus_changed >= 8 && (d->focus_still >= 4 || d->focus_changed >= 45)) {
+        if (d->level >= 60 && d->focus_changed >= 5 && (d->focus_still >= 3 || d->focus_changed >= 20)) {
             d->focus_changed = 0;
             focus_search(d);
         }
         return;
     }
-    d->focus_sum += score; /* two frames a position, against noise */
-    if (++d->focus_samples < 2)
+    d->focus_sum += score; /* two frames a position in dim light, against noise */
+    ULONG frames = d->level >= 60 && d->isp->digital <= 512 ? 1 : 2;
+    if (++d->focus_samples < frames)
         return;
-    score = d->focus_sum / 2;
+    score = d->focus_sum / d->focus_samples;
     d->focus_sum = 0;
     d->focus_samples = 0;
+    d->score_low = min(d->score_low, score);
+    d->score_high = max(d->score_high, score);
+    if (d->sweeping) {
+        if (score > d->focus_score) {
+            d->focus_score = score;
+            d->focus_best = d->focus;
+        }
+        if (d->focus + FOCUS_SWEEP <= FOCUS_MAX) {
+            lens(d, d->focus + FOCUS_SWEEP);
+            return;
+        }
+        d->sweeping = FALSE; /* the fine steps around the best of the scan */
+        d->focus_step = FOCUS_FINE;
+        d->focus_direction = 1;
+        d->focus_turned = FALSE;
+        d->focus_worse = 0;
+        d->focus_start = d->focus_best;
+        lens(d, d->focus_best);
+        return;
+    }
     if (!d->focus_origin_score) {
         d->focus_score = d->focus_origin_score = score + 1;
         if (focus_next(d, d->focus))
@@ -154,6 +184,12 @@ static void autofocus(struct device *d)
         if (focus_next(d, d->focus_best))
             return;
     }
+    if (!d->swept && d->level >= 60 && d->score_high * 100 < d->score_low * 112) {
+        d->swept = d->sweeping = TRUE;
+        d->focus_step = FOCUS_COARSE;
+        lens(d, 0);
+        return;
+    }
     /* only move for a clear gain, and stay at an end of the range only for a very clear one */
     if (d->focus_score * 100 < d->focus_origin_score * 110)
         d->focus_best = d->focus_origin;
@@ -167,6 +203,19 @@ static void autofocus(struct device *d)
 }
 
 /* after each frame: white balance, color matrix, exposure and focus values from the samples of the threads */
+static void set_exposure(struct device *d)
+{
+    ULONG lines, gain;
+    exposure_split(d->isp, &lines, &gain);
+    if (lines != d->hw.exposure || gain != d->hw.gain) {
+        d->hw.exposure = lines;
+        d->hw.gain = gain;
+        d->hw.vts = max(d->hw.sn->frame_lines, lines + 8); /* a longer frame for a longer exposure */
+        if (d->hw.streaming) /* else hw_start() writes it */
+            hw_exposure_group(&d->hw);
+    }
+}
+
 static void control(struct device *d)
 {
     struct isp *p = d->isp;
@@ -185,7 +234,7 @@ static void control(struct device *d)
         s.light += b->light;
         RtlZeroMemory(b, sizeof(*b));
     }
-    if (!s.n_all)
+    if (!s.n_all || d->pulse || d->isp->merged) /* a flash or frames being merged: the exposure holds still */
         return;
     d->contrast = s.contrast;
     d->light = s.light;
@@ -231,14 +280,7 @@ static void control(struct device *d)
     p->total = wanted > p->total * 2 || wanted < p->total / 2 ? wanted : (p->total + wanted) / 2;
     ULONG64 most = (d->hw.sn->fps <= 30 ? 2000000 : 1000000) / d->hw.sn->fps / FLICKER_US * FLICKER_US * (ULONG64)d->hw.sn->max_gain * DIGITAL_MAX / 256, least = 60ull * GAIN_1X;
     p->total = p->total > most ? most : p->total < least ? least : p->total;
-    ULONG lines, gain;
-    exposure_split(p, &lines, &gain);
-    if (lines != d->hw.exposure || gain != d->hw.gain) {
-        d->hw.exposure = lines;
-        d->hw.gain = gain;
-        d->hw.vts = max(d->hw.sn->frame_lines, lines + 8); /* a longer frame for a longer exposure */
-        hw_exposure_group(&d->hw);
-    }
+    set_exposure(d);
 }
 
 /* --- frames to the reader --- */
@@ -301,8 +343,16 @@ static HANDLE lamp_on(void)
     return h;
 }
 
+/* the flash driver's short, brighter light; it switches itself off */
+#define IOCTL_UMI_FLASH CTL_CODE(FILE_DEVICE_UNKNOWN, 0x800, METHOD_BUFFERED, FILE_ANY_ACCESS)
+
 static void lamp_off(struct device *d)
 {
+    if (d->pulse) { /* back to the exposure from before the flash */
+        d->pulse = 0;
+        d->isp->total = d->before_flash;
+        set_exposure(d);
+    }
     if (!d->lamp)
         return;
     BOOLEAN off = FALSE;
@@ -314,8 +364,54 @@ static void lamp_off(struct device *d)
 
 #define SHOT_TIMEOUT 60u /* frames */
 
+/* brightness of the frame just processed, as the picture shows it (control() clears the samples afterwards) */
+static ULONG frame_level(struct device *d)
+{
+    struct isp *p = d->isp;
+    LONG64 all[3] = {0};
+    ULONG n = 0;
+    for (ULONG i = 0; i < WORKERS; i++) {
+        for (ULONG c = 0; c < 3; c++)
+            all[c] += p->band[i].s.all[c];
+        n += p->band[i].s.n_all;
+    }
+    LONG64 sum = (all[0] * p->wb_r / 256 * 54 + all[1] * 183 + all[2] * p->wb_b / 256 * 19) / 256;
+    return sum > 0 && n ? (ULONG)(sum / n) * p->digital / 256 : 0;
+}
+
+/* A photo larger than video: the camera stops while it is worked out, so nothing writes into memory meanwhile, and
+ * starts again. Returns FALSE if the app has no buffer waiting yet. With d->lock held. */
+static BOOLEAN full_photo(struct device *d, const UCHAR *raw, BOOLEAN *restarted)
+{
+    ULONG size = d->still_width * d->still_height * 3 / 2;
+    BOOLEAN done = FALSE;
+    PKSSTREAM_POINTER p = KsPinGetLeadingEdgeStreamPointer(d->still, KSSTREAM_POINTER_STATE_LOCKED);
+    if (!p)
+        return FALSE;
+    if (p->OffsetOut.Data && p->OffsetOut.Remaining >= size) {
+        hw_stop(&d->hw);
+        *restarted = TRUE;
+        LARGE_INTEGER freq, began = KeQueryPerformanceCounter(&freq);
+        done = photo_convert(d->isp, raw, (UCHAR *)p->OffsetOut.Data, d->still_width, d->still_height);
+        LARGE_INTEGER now = KeQueryPerformanceCounter(NULL);
+        Log("photo: %ux%u from %ux%u in %u ms", d->still_width, d->still_height, d->hw.sn->width, d->hw.sn->height,
+            (ULONG)((now.QuadPart - began.QuadPart) * 1000 / freq.QuadPart));
+        if (done) {
+            PKSSTREAM_HEADER h = p->StreamHeader;
+            h->DataUsed = size;
+            h->PresentationTime.Time = (LONGLONG)((now.QuadPart / freq.QuadPart) * 10000000 +
+                                                  (now.QuadPart % freq.QuadPart) * 10000000 / freq.QuadPart);
+            h->PresentationTime.Numerator = h->PresentationTime.Denominator = 1;
+            h->OptionsFlags |= KSSTREAM_HEADER_OPTIONSF_TIMEVALID;
+        }
+        lamp_off(d); /* after the processing: it brings the old exposure values back */
+    }
+    KsStreamPointerUnlock(p, done);
+    return done;
+}
+
 /* after a trigger: light the LEDs if wanted, let the exposure follow, then give one frame to the still pin */
-static void still_photo(struct device *d, const UCHAR *raw, LONGLONG *busy)
+static void still_photo(struct device *d, const UCHAR *raw, LONGLONG *busy, BOOLEAN *restarted)
 {
     /* a photo without preview starts the sensor: give exposure and white balance time first */
     if (d->frames >= 15 && InterlockedExchange(&d->trigger, 0) && !d->shot) {
@@ -336,9 +432,43 @@ static void still_photo(struct device *d, const UCHAR *raw, LONGLONG *busy)
     }
     if (d->focusing && d->shot < SHOT_TIMEOUT - 5)
         return; /* the lens is still looking for the sharpest position */
+    if (d->lamp && !d->pulse) { /* metered with the torch light; now the flash, 10/3 as bright, with less exposure */
+        IO_STATUS_BLOCK io;
+        UCHAR status[2] = {0};
+        d->torch_level = frame_level(d);
+        NTSTATUS st = ZwDeviceIoControlFile(d->lamp, NULL, NULL, NULL, &io, IOCTL_UMI_FLASH, NULL, 0, status, sizeof(status));
+        if (NT_SUCCESS(st)) {
+            Log("flash: fired, status %02x %02x, level with torch %u", status[0], status[1], d->torch_level);
+            d->before_flash = d->isp->total;
+            /* less exposure for the brighter light, but on the safe side: too dark can be made up below, burnt out cannot */
+            d->isp->total = d->isp->total / 2;
+            set_exposure(d);
+            d->pulse = 4;
+            return;
+        }
+        Log("flash: %08x, photo with the torch light", st);
+    }
+    if (d->pulse > 1) {
+        d->pulse--; /* the new exposure shows a few frames later */
+        return;
+    }
+    if (d->pulse == 1) { /* this frame has the flash: bring it to the usual brightness */
+        ULONG level = frame_level(d);
+        ULONG64 digital = (ULONG64)d->isp->digital * 165 / (level ? level : 1);
+        digital = min(digital, (ULONG64)d->isp->digital * 6);
+        digital = digital < 256 ? 256 : digital > DIGITAL_MAX ? DIGITAL_MAX : digital;
+        Log("flash: level %u with flash, digital gain %u -> %u", level, d->isp->digital, (ULONG)digital);
+        d->isp->digital = (ULONG)digital;
+    }
+    /* dim light without flash: collect several frames first */
+    if (!d->lamp && d->still_height > MAX_H && d->isp->smooth_y && d->isp->merged < MERGE_FRAMES && d->shot < SHOT_TIMEOUT - 2 &&
+        merge_add(d->isp, raw, d->hw.gain))
+        return;
     KeWaitForSingleObject(&d->lock, Executive, KernelMode, FALSE, NULL);
     BOOLEAN done = FALSE;
-    if (d->still && d->still_run) {
+    if (d->still && d->still_run && d->still_height > MAX_H) {
+        done = full_photo(d, raw, restarted);
+    } else if (d->still && d->still_run) {
         struct isp *p = d->isp;
         ULONG w = p->width, h = p->height;
         BOOLEAN other = d->still_width != w || d->still_height != h;
@@ -356,7 +486,8 @@ static void still_photo(struct device *d, const UCHAR *raw, LONGLONG *busy)
     }
     KeReleaseMutex(&d->lock, FALSE);
     if (done || d->shot > SHOT_TIMEOUT) {
-        Log("photo: %s", done ? "taken" : "no buffer");
+        Log("photo: %s, %u frames merged", done ? "taken" : "no buffer", d->isp->merged);
+        merge_end(d->isp);
         d->shot = 0;
         lamp_off(d);
     }
@@ -370,7 +501,10 @@ static void capture_thread(PVOID context)
     Log("stream %s %ux%u%s", d->hw.sn->name, d->video_run ? d->width : d->still_width,
         d->video_run ? d->height : d->still_height, d->video_run ? "" : " (photo only)");
     ExSetTimerResolution(10000, TRUE);
-    isp_start(d->isp, d->hw.sn, d->video_run ? d->width : d->still_width, d->video_run ? d->height : d->still_height);
+    /* without preview, a large photo still needs exposure and color: worked out at 1080p */
+    BOOLEAN large = d->still_height > MAX_H;
+    isp_start(d->isp, d->hw.sn, d->video_run ? d->width : large ? MAX_W : d->still_width,
+              d->video_run ? d->height : large ? MAX_H : d->still_height);
     exposure_split(d->isp, &d->hw.exposure, &d->hw.gain);
     d->hw.vts = max(d->hw.sn->frame_lines, d->hw.exposure + 8);
     d->frames = 0;
@@ -397,7 +531,19 @@ static void capture_thread(PVOID context)
                 deliver(d, d->pin, d->hw.buf[done], &busy);
             else
                 convert(d->isp, d->hw.buf[done], d->isp->scratch);
-            still_photo(d, d->hw.buf[done], &busy);
+            BOOLEAN restarted = FALSE;
+            still_photo(d, d->hw.buf[done], &busy, &restarted);
+            if (restarted) {
+                ok = hw_start(&d->hw);
+                if (ok) {
+                    if (d->hw.sn->vaf)
+                        lens(d, d->focus);
+                    hw_clear_sof(&d->hw);
+                    ok = hw_wait_sof(&d->hw, &d->stop);
+                    writing = 0;
+                }
+                continue;
+            }
             control(d);
             autofocus(d);
             if (!delivered)
@@ -409,6 +555,7 @@ static void capture_thread(PVOID context)
                     d->isp->wb_r, d->isp->wb_b, d->kelvin);
         }
         lamp_off(d);
+        merge_end(d->isp);
         d->shot = 0;
         d->trigger = 0;
         hw_stop(&d->hw);
@@ -482,14 +629,21 @@ static const PKSDATARANGE ranges_uw[] = {(PKSDATARANGE)&range_1080, (PKSDATARANG
 /* the front sensor mode has 1296x970 color cells: its 1080p is scaled up */
 static const PKSDATARANGE ranges_front[] = {(PKSDATARANGE)&range_720, (PKSDATARANGE)&range_1080};
 
-static const KS_DATARANGE_VIDEO *find_range(LONG width, LONG height)
+/* photos at the sensors' full resolution, the first one is what apps pick */
+static const KS_DATARANGE_VIDEO range_photo_uw = VIDEO_RANGE(4160, 3120, 10);
+static const KS_DATARANGE_VIDEO range_photo_main = VIDEO_RANGE(4864, 2736, 10);
+static const PKSDATARANGE ranges_still_uw[] = {(PKSDATARANGE)&range_photo_uw, (PKSDATARANGE)&range_1080,
+                                               (PKSDATARANGE)&range_720};
+static const PKSDATARANGE ranges_still_main[] = {(PKSDATARANGE)&range_photo_main, (PKSDATARANGE)&range_1080,
+                                                 (PKSDATARANGE)&range_720};
+
+static BOOLEAN known_size(ULONG pin, LONG width, LONG height)
 {
-    for (ULONG i = 0; i < SIZEOF_ARRAY(ranges_uw); i++) {
-        const KS_DATARANGE_VIDEO *r = (const KS_DATARANGE_VIDEO *)ranges_uw[i];
-        if (r->VideoInfoHeader.bmiHeader.biWidth == width && r->VideoInfoHeader.bmiHeader.biHeight == height)
-            return r;
-    }
-    return NULL;
+    const KS_DATARANGE_VIDEO *all[] = {&range_1080, &range_720, &range_photo_uw, &range_photo_main};
+    for (ULONG i = 0; i < (pin == 1 ? 4u : 2u); i++) /* pin 1: the still pin */
+        if (all[i]->VideoInfoHeader.bmiHeader.biWidth == width && all[i]->VideoInfoHeader.bmiHeader.biHeight == height)
+            return TRUE;
+    return FALSE;
 }
 
 static NTSTATUS intersect(PVOID filter, PIRP irp, PKSP_PIN pin, PKSDATARANGE caller, PKSDATARANGE ours, ULONG size,
@@ -518,7 +672,6 @@ static NTSTATUS intersect(PVOID filter, PIRP irp, PKSP_PIN pin, PKSDATARANGE cal
     return STATUS_SUCCESS;
 }
 
-static const PKSDATARANGE ranges_still[] = {(PKSDATARANGE)&range_1080, (PKSDATARANGE)&range_720};
 
 /* --- flash and photo trigger (properties of the rear filters) --- */
 #define PIN_STILL 1u
@@ -650,7 +803,7 @@ static NTSTATUS pin_create(PKSPIN pin, PIRP irp)
     UNREFERENCED_PARAMETER(irp);
     const KS_DATAFORMAT_VIDEOINFOHEADER *f = (const KS_DATAFORMAT_VIDEOINFOHEADER *)pin->ConnectionFormat;
     if (!f || f->DataFormat.FormatSize < sizeof(*f) ||
-        !find_range(f->VideoInfoHeader.bmiHeader.biWidth, f->VideoInfoHeader.bmiHeader.biHeight))
+        !known_size(pin->Id, f->VideoInfoHeader.bmiHeader.biWidth, f->VideoInfoHeader.bmiHeader.biHeight))
         return STATUS_INVALID_PARAMETER;
     if (pin->Id == PIN_STILL) {
         if (d->still)
@@ -721,6 +874,10 @@ DECLARE_SIMPLE_FRAMING_EX(framing, STATIC_KSMEMORY_TYPE_KERNEL_NONPAGED,
                           KSALLOCATOR_REQUIREMENTF_SYSTEM_MEMORY | KSALLOCATOR_REQUIREMENTF_PREFERENCES_ONLY, 4, 0,
                           1280 * 720 * 3 / 2, 1920 * 1080 * 3 / 2);
 
+DECLARE_SIMPLE_FRAMING_EX(framing_still, STATIC_KSMEMORY_TYPE_KERNEL_NONPAGED,
+                          KSALLOCATOR_REQUIREMENTF_SYSTEM_MEMORY | KSALLOCATOR_REQUIREMENTF_PREFERENCES_ONLY, 2, 0,
+                          1280 * 720 * 3 / 2, 4864 * 2736 * 3 / 2);
+
 static const GUID capture_pin_name = {STATIC_PINNAME_VIDEO_CAPTURE};
 static const GUID still_pin_name = {STATIC_PINNAME_IMAGE};
 
@@ -742,8 +899,8 @@ static const KSPIN_DESCRIPTOR_EX pins[] = {{
 }, {
     .Dispatch = &pin_dispatch,
     .PinDescriptor = {
-        .DataRangesCount = SIZEOF_ARRAY(ranges_still),
-        .DataRanges = ranges_still,
+        .DataRangesCount = SIZEOF_ARRAY(ranges_still_main),
+        .DataRanges = ranges_still_main,
         .DataFlow = KSPIN_DATAFLOW_OUT,
         .Communication = KSPIN_COMMUNICATION_BOTH,
         .Category = &still_pin_name,
@@ -752,7 +909,7 @@ static const KSPIN_DESCRIPTOR_EX pins[] = {{
     .Flags = KSPIN_FLAG_DO_NOT_INITIATE_PROCESSING,
     .InstancesPossible = 1,
     .InstancesNecessary = 0,
-    .AllocatorFraming = &framing,
+    .AllocatorFraming = &framing_still,
     .IntersectHandler = intersect,
 }};
 
@@ -774,8 +931,8 @@ static const KSPIN_DESCRIPTOR_EX pins_uw[] = {{
 }, {
     .Dispatch = &pin_dispatch,
     .PinDescriptor = {
-        .DataRangesCount = SIZEOF_ARRAY(ranges_still),
-        .DataRanges = ranges_still,
+        .DataRangesCount = SIZEOF_ARRAY(ranges_still_uw),
+        .DataRanges = ranges_still_uw,
         .DataFlow = KSPIN_DATAFLOW_OUT,
         .Communication = KSPIN_COMMUNICATION_BOTH,
         .Category = &still_pin_name,
@@ -784,7 +941,7 @@ static const KSPIN_DESCRIPTOR_EX pins_uw[] = {{
     .Flags = KSPIN_FLAG_DO_NOT_INITIATE_PROCESSING,
     .InstancesPossible = 1,
     .InstancesNecessary = 0,
-    .AllocatorFraming = &framing,
+    .AllocatorFraming = &framing_still,
     .IntersectHandler = intersect,
 }};
 

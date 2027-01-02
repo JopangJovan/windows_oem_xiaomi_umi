@@ -35,6 +35,9 @@ struct band {
     int shade[3][MAX_W / 16 + 1];
     USHORT linear[3][MAX_W];
     UCHAR rgb[3][MAX_W];
+    /* photos: five sensor lines with two mirrored values each side, and one finished line */
+    SHORT ring[5][MAX_RAW + 4];
+    UCHAR prgb[3][MAX_RAW];
 };
 struct isp {
     const struct sensor *sn;
@@ -54,7 +57,15 @@ struct isp {
     USHORT lsc[3][LSC_N][LSC_N]; /* Q10 gain every 16 output pixels */
     UCHAR previous[MAX_W * MAX_H * 3 / 2];
     UCHAR plain[MAX_W * MAX_H * 3 / 2]; /* the frame before noise reduction */
-    ULONG pass;                         /* 0: raw to plain, 1: plain to the frame handed out */
+    ULONG pass;                         /* 0: raw to plain, 1: plain to the frame handed out; 2, 3: the same for a photo */
+    ULONG photo_w, photo_h, photo_x0, photo_y0, out_w, out_h;
+    UCHAR *photo_tmp;
+    /* dim light: pass 4 adds a frame to the mean of each sensor pixel */
+    USHORT *merge;
+    UCHAR *merge_n;
+    ULONG merged;
+    int shift_x, shift_y, merge_limit;
+    int col[2][MAX_RAW / 2], row[2][3120 / 2];
     int smooth_y, smooth_c;             /* thresholds of the noise reduction within a frame */
     UCHAR scratch[MAX_W * MAX_H * 3 / 2]; /* a photo without preview: processed for exposure and color */
     struct band band[WORKERS];
@@ -221,6 +232,10 @@ static void clean_lines(struct isp *p, ULONG first, ULONG last)
     }
 }
 
+static void photo_lines(struct band *bd, ULONG first, ULONG last);
+static void merge_lines(struct band *bd, ULONG first, ULONG last);
+static void finish_lines(struct isp *p, ULONG first, ULONG last);
+
 static void take_lines(struct band *bd)
 {
     struct isp *p = bd->isp;
@@ -228,7 +243,13 @@ static void take_lines(struct band *bd)
         ULONG first = (ULONG)(InterlockedExchangeAdd(&p->next_line, CHUNK));
         if (first >= p->height)
             break;
-        if (p->pass)
+        if (p->pass == 4)
+            merge_lines(bd, first, min(first + CHUNK, p->height));
+        else if (p->pass == 2)
+            photo_lines(bd, first, min(first + CHUNK, p->height));
+        else if (p->pass == 3)
+            finish_lines(p, first, min(first + CHUNK, p->height));
+        else if (p->pass)
             clean_lines(p, first, min(first + CHUNK, p->height));
         else
             convert_lines(bd, first, min(first + CHUNK, p->height));
@@ -391,6 +412,8 @@ static void isp_start(struct isp *p, const struct sensor *sn, ULONG w, ULONG h)
     p->width = w;
     p->height = h;
     p->quit = p->have_previous = FALSE;
+    p->merge = NULL;
+    p->merged = 0;
     p->wb_r = 500;
     p->wb_b = 440;
     p->total = 30000ull * 4 * GAIN_1X;

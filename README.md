@@ -30,7 +30,7 @@ The drivers in `Drivers/` are the versions that run on the test phone (2027-01-0
 | 📳 Vibration motor      |       | ✅ |
 | 📸 Camera Flash         |       | ✅ |
 | 🏷️ NFC                 |       | ✅ |
-| 📸 Camera               | Main, ultrawide and front cameras at 1080p 30 fps, the ultrawide also at 60 fps (1080p scaled up from its binned mode, as is 1080p from the front camera). Photo flash on the main and ultrawide cameras (weak: the torch current). The macro and depth cameras (2 MP) work, noisier in dim light than in Android; they need the camera table of boot image v24 | ⚠️ |
+| 📸 Camera               | Main, ultrawide and front cameras at 1080p 30 fps, the ultrawide also at 60 fps (1080p scaled up from its binned mode, as is 1080p from the front camera). Photo flash on the main and ultrawide cameras. The macro and depth cameras (2 MP) work, noisier in dim light than in Android; they need the camera table of boot image v24 | ⚠️ |
 | 🧬 Fingerprint scanner  | Windows Hello unlocks with a finger registered in Android. Needs files from your own phone and a manual setup: [details](Source/Fingerprint/README.md) | ⚠️ |
 
 ### Detailed status
@@ -109,9 +109,9 @@ If HDR gives you a black or wrong picture, the driver can stop offering it: run 
 
 ## Known limits
 
-- Camera: the picture is processed on the CPU, at most 1080p. No full-resolution photos. In dim light the preview drops to about 17 fps.
+- Camera: the picture is processed on the CPU; video is at most 1080p. The main and ultrawide cameras take 13 MP photos; in dim light eight frames are combined, which is simpler than Android's processing. In dim light the preview drops to about 17 fps.
 - Charging has been tried with one USB-PD charger and one battery. The protections in `Source/Battery` follow Android's temperature and voltage limits; their limit cases have not been triggered on a phone. Do not use a swollen or damaged battery.
-- The camera light is at most 150 mA per LED, also for the photo flash. NFC reads tags and cards; payments and card emulation are off.
+- The camera light is at most 150 mA per LED; the photo flash is 500 mA per LED (Android uses more), cut off by the power chip's timer. NFC reads tags and cards; payments and card emulation are off.
 - Fingerprint: only fingers registered in Android, and the setup is manual (`install-all.bat` does not install it). The sign-in screen can take about 10 seconds to appear after waking (seen on a Tiny11 build). Unlocking has not been tried again since the latest driver change (1.0.0.9).
 - Programs that make very many draw calls (such as the WebGL Aquarium with tens of thousands of fish) are limited by the processor time Qualcomm's Direct3D 11 driver needs for each call.
 - The GPU speed and voltage follow the load (305 to 587 MHz), and the GPU powers down when idle. The power this saves has not been measured.

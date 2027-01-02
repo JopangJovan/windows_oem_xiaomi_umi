@@ -187,3 +187,19 @@ void pixels_smooth(const unsigned char *up, const unsigned char *line, const uns
     for (; x < width; x++)
         to[x] = line[x];
 }
+
+/* a little more edge contrast: each value moves away from the mean around it; differences that are only grain stay */
+void pixels_sharpen(const unsigned char *up, const unsigned char *line, const unsigned char *down, unsigned char *to,
+                    unsigned width)
+{
+    to[0] = line[0];
+    to[width - 1] = line[width - 1];
+    for (unsigned x = 1; x + 1 < width; x++) {
+        int around = (4 * line[x] + 2 * (line[x - 1] + line[x + 1] + up[x] + down[x]) + up[x - 1] + up[x + 1] + down[x - 1] +
+                      down[x + 1]) >> 4;
+        int d = line[x] - around;
+        d = d > 2 ? d - 2 : d < -2 ? d + 2 : 0;
+        int v = line[x] + d * 3 / 4;
+        to[x] = (unsigned char)(v < 16 ? 16 : v > 235 ? 235 : v);
+    }
+}
