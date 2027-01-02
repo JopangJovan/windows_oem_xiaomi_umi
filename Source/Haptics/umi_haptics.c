@@ -201,16 +201,6 @@ static void HapLog(const char *fmt, ...)
     }
 }
 
-static __inline ULONG Rd32(volatile UCHAR *base, ULONG off)
-{
-    return READ_REGISTER_ULONG((volatile ULONG *)(base + off));
-}
-
-static __inline void Wr32(volatile UCHAR *base, ULONG off, ULONG val)
-{
-    WRITE_REGISTER_ULONG((volatile ULONG *)(base + off), val);
-}
-
 static __inline void SleepMs(ULONG ms)
 {
     LARGE_INTEGER it;

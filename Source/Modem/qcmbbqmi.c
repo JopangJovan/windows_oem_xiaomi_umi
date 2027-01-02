@@ -452,8 +452,6 @@ static void Simple(ULONG type, ULONG tid, ULONG status)
     Raw(16);
 }
 
-static const UCHAR *Service; /* of the command being answered */
-
 static void Done(const UCHAR *svc, ULONG cid, ULONG tid, ULONG status, MSG *m)
 {
     ULONG n = m ? m->N : 0;

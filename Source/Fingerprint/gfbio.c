@@ -34,13 +34,14 @@ typedef struct {
 static ULONG LastFinger;            /* finger id of the latest capture, consumed by the engine */
 
 /* The sensor reads by the screen's own light: put a white disc over it (gflight.exe in the signed-in session). */
-static HANDLE LightProc, LightStop;
+static HANDLE LightProc, LightStop, Press; /* Press: set by the helper while the disc is lit */
 /* asked to stop, so that it puts the brightness back; killed only if it does not answer */
 static void LightOff(void)
 {
     if (LightStop) SetEvent(LightStop);
     if (LightProc) { if (WaitForSingleObject(LightProc, 1500) != WAIT_OBJECT_0) TerminateProcess(LightProc, 0); CloseHandle(LightProc); LightProc = NULL; }
     if (LightStop) { CloseHandle(LightStop); LightStop = NULL; }
+    if (Press) { CloseHandle(Press); Press = NULL; }
 }
 static void LightOn(void)
 {
@@ -49,6 +50,8 @@ static void LightOn(void)
     wsprintfW(name, L"Global\\gflight-%u-%u", GetCurrentProcessId(), InterlockedIncrement(&count));
     LightStop = CreateEventW(NULL, TRUE, FALSE, name);
     if (!LightStop) return;
+    WCHAR press[80]; wsprintfW(press, L"%s-press", name);
+    Press = CreateEventW(NULL, TRUE, FALSE, press);
     DWORD sid = WTSGetActiveConsoleSessionId();
     HANDLE mine = NULL, tok = NULL;
     if (sid == 0xFFFFFFFF || !OpenProcessToken(GetCurrentProcess(), TOKEN_ALL_ACCESS, &mine)) return;
@@ -69,6 +72,11 @@ static DWORD WINAPI CaptureThread(LPVOID p)
     DWORD r; HRESULT hr = WINBIO_E_CAPTURE_ABORTED; ULONG id = 0;
     int seen = 0;
     while (!c->Cancel) {
+        /* Capturing without a pause keeps a processor core busy for as long as the sign-in screen waits (that drained
+         * the battery), and reads nothing while the disc is dark: wait for the press. Without the helper, try slowly. */
+        if (Press && LightProc && WaitForSingleObject(LightProc, 0) == WAIT_TIMEOUT) {
+            if (WaitForSingleObject(Press, 100) != WAIT_OBJECT_0) { seen = 0; continue; }
+        } else Sleep(500);
         GF_RESULT res; OVERLAPPED ov = {0}; ov.hEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
         BOOL ok = DeviceIoControl(pl->SensorHandle, IOCTL_GF_ATTEMPT, NULL, 0, &res, sizeof res, &r, &ov);
         if (!ok && GetLastError() == ERROR_IO_PENDING) ok = GetOverlappedResult(pl->SensorHandle, &ov, &r, TRUE);

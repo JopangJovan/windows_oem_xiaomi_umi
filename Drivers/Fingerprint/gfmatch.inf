@@ -4,7 +4,7 @@ Class=Biometric
 ClassGuid={53D29EF7-377C-4D14-864B-EB3A85769359}
 Provider=%Mfg%
 CatalogFile=gfmatch.cat
-DriverVer=01/02/2027,1.0.0.8
+DriverVer=01/02/2027,1.0.0.9
 PnpLockdown=1
 
 [Manufacturer]

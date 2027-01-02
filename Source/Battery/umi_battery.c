@@ -70,6 +70,7 @@ typedef struct _SPMI_REQ {
 #define REG_USBIN_APSD_STATUS   0x07u /* bit 0 = APSD_DTC_STATUS_DONE */
 #define REG_USBIN_APSD_RESULT   0x08u /* bits[6:0] charger type */
 #define REG_USBIN_INT_RT_STS    0x10u /* bit 4 = USBIN_PLUGIN_RT_STS */
+#define REG_USBIN_ALLOW_OVR     0x44u /* voltage of the contract: 0=none, 1=force 5V, 2=force 9V (Android, for USB-PD) */
 #define REG_USBIN_CMD_IL        0x40u /* bit 0 = USBIN_SUSPEND_BIT */
 #define REG_USBIN_CMD_APSD      0x41u /* bit 0 = APSD_RERUN_BIT */
 #define REG_USBIN_CMD_ICL_OVR   0x42u /* bit 0 = ICL_OVERRIDE_BIT */
@@ -550,6 +551,18 @@ static void LogInputLocked(PBATT_CTX c, const char *what, LONG batt_ma, UCHAR st
     SpmiReadByte(c, c->ApidChg, REG_CHG_STATUS_7, &jeita);
     SpmiReadByte(c, c->ApidChg, REG_CHG_FCC_CFG, &fcc);
     SpmiReadByte(c, c->ApidChg, REG_CHG_FV_CFG, &fv);
+    {
+        static const USHORT r[] = {0x100B, 0x1042, 0x1051, 0x1107, 0x1150, 0x1306, 0x1310, 0x1342, 0x1344, 0x1360, 0x1365,
+                                   0x1366, 0x1370};
+        UCHAR x[RTL_NUMBER_OF(r)] = {0};
+        for (ULONG i = 0; i < RTL_NUMBER_OF(r); i++) {
+            USHORT apid = (r[i] >> 8) == 0x10 ? c->ApidChg : (r[i] >> 8) == 0x11 ? c->ApidDcdc : c->ApidUsbin;
+            SpmiReadByte(c, apid, (UCHAR)r[i], &x[i]);
+        }
+        BattLog("dbg: 100b=%02x 1042=%02x 1051=%02x 1107=%02x 1150=%02x 1306=%02x 1310=%02x 1342=%02x 1344=%02x "
+                "1360=%02x 1365=%02x 1366=%02x 1370=%02x\n",
+                x[0], x[1], x[2], x[3], x[4], x[5], x[6], x[7], x[8], x[9], x[10], x[11], x[12]);
+    }
     BattLog("chgr: pause=%02x temp=%02x fast-current=%umA float=%umV\n", pause, jeita, (ULONG)fcc * 50u,
             3600u + (ULONG)fv * 10u);
     BattLog("in: %s %umV %umA = %umW%s (limit %umA aicl=%02x path=%02x) battery %dmA chg=%02x\n", what, mv, ma,
@@ -739,7 +752,8 @@ static void UsbPdDisableLocked(PBATT_CTX c)
         SpmiWriteByte(c->WrPdphy, REG_PDPHY_EN_CONTROL, 0x00);
     }
     if (c->WrUsbin && c->PdActive) {
-        SpmiUpdateBits(c, c->ApidUsbin, c->WrUsbin, REG_USBIN_CMD_ICL_OVR, 0x01, 0x00);
+        SpmiUpdateBits(c, c->ApidUsbin, c->WrUsbin, REG_USBIN_LOAD_CFG, 0x10, 0x00);
+        SpmiWriteByte(c->WrUsbin, REG_USBIN_ALLOW_OVR, 0x00);
     }
     c->PdAttempted = FALSE;
     c->PdActive = FALSE;
@@ -779,7 +793,14 @@ static void UsbPdNegotiateLocked(PBATT_CTX c)
     BOOLEAN got_src_cap = FALSE;
 
     /* Phase 1: Wait up to 350ms for unsolicited Source_Capabilities, then send Get_Source_Cap */
-    for (ULONG t = 0; t < 700u; t++) {
+    for (ULONG t = 0; t < 1100u; t++) {
+        if (t == 600u) {
+            /* A charger that already has a contract (driver restart, or set up before Windows started) sends nothing
+             * until it is reset: a soft reset keeps the voltage and makes it announce its offers again. */
+            c->PdMsgId = 0;
+            BOOLEAN sent = PdTransmitMsg(c, (USHORT)((1u << 6) | 0x0Du), NULL, 0);
+            BattLog("pd: sent Soft_Reset tx=%u\n", sent ? 1u : 0u);
+        }
         if (t == 350u) {
             USHORT get_cap_hdr = (USHORT)(((ULONG)c->PdMsgId << 9) | (1u << 6) | 0x07u);
             BOOLEAN sent = PdTransmitMsg(c, get_cap_hdr, NULL, 0);
@@ -870,8 +891,14 @@ static void UsbPdNegotiateLocked(PBATT_CTX c)
             if (icl_raw < 10u)
                 icl_raw = 10u;
             SpmiWriteByte(c->WrUsbin, REG_USBIN_ADAPTER_ALLOW, 0x07); /* as Android */
-            SpmiUpdateBits(c, c->ApidUsbin, c->WrUsbin, REG_USBIN_CMD_ICL_OVR, 0x01, 0x01);
+            /* As Android for a contract (SW_OVERRIDE_HC_MODE): without "override after APSD" the charger keeps the
+             * limit of its own charger detection (500 mA), and the phone drains the battery on a 9 V charger. */
             SpmiWriteByte(c->WrUsbin, REG_USBIN_ICL_CFG, icl_raw);
+            SpmiUpdateBits(c, c->ApidUsbin, c->WrUsbin, REG_USBIN_ICL_OPT, 0x01, 0x01);
+            SpmiUpdateBits(c, c->ApidUsbin, c->WrUsbin, REG_USBIN_CMD_ICL_OVR, 0x01, 0x00);
+            SpmiUpdateBits(c, c->ApidUsbin, c->WrUsbin, REG_USBIN_LOAD_CFG, 0x10, 0x10);
+            /* without this the charger calls 9 V an over-voltage, takes no current and pauses charging */
+            SpmiWriteByte(c->WrUsbin, REG_USBIN_ALLOW_OVR, best_mv > 5000u ? 0x02 : 0x01);
             c->ApsdConfigured = TRUE; /* the contract decides the current */
             BattLog("pd: CONTRACT ACTIVE %umV @ %umA -> SMB5 ICL=%umA\n", best_mv, best_ma, (ULONG)icl_raw * 50u);
         }
@@ -1436,7 +1463,7 @@ NTSTATUS BattPrepareHardware(_In_ WDFDEVICE Device, _In_ WDFCMRESLIST Raw, _In_ 
     UNREFERENCED_PARAMETER(Tr);
     PBATT_CTX c = GetBattCtx(Device);
     BattLogInit();
-    BattLog("=== UMI Battery KMDF v1.2.0.8 (USB-PD Sink + Ext 5V Boost GPIO12 + OTG + VCONN) PrepareHardware ===\n");
+    BattLog("=== UMI Battery KMDF v1.2.0.15 (USB-PD Sink + Ext 5V Boost GPIO12 + OTG + VCONN) PrepareHardware ===\n");
 
     NTSTATUS st = SpmiInit(c);
     if (!NT_SUCCESS(st)) {

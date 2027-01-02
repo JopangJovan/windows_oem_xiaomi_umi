@@ -116,7 +116,7 @@ static void convert_lines(struct band *bd, ULONG first, ULONG last)
     const struct sensor *sn = p->sn;
     const UCHAR *tone = sn->tuning->tone;
     ULONG w = p->width, h = p->height;
-    ULONG bin_w = sn->width / 2, bin_h = sn->height / 2, stride = LINE_STRIDE(sn->width);
+    ULONG bin_h = sn->height / 2, stride = LINE_STRIDE(sn->width);
     ULONG crop_h = p->crop_h, red = sn->red_y * 2 + sn->red_x;
     /* sensor white (959 above black) becomes full scale */
     int k[3] = {(int)(p->wb_r * p->digital / 256 * 1023 / 959), (int)(p->digital * 1023 / 959),

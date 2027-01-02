@@ -129,7 +129,6 @@ static u64 g_rsp_ctx = 0;
 static s32 g_rsp_val = 0;
 
 /* Async listener state machine */
-static BOOLEAN g_frpc_started = FALSE;
 static BOOLEAN g_listener_ready = FALSE;
 static BOOLEAN g_next2_pending = FALSE;
 static u64 g_next2_ctx = 0;
@@ -197,15 +196,6 @@ static BOOLEAN smmu_setup_slpi_bypass(void)
     }
     umi_unmap_io((void *)smmu, SMMU_SIZE);
     return ok;
-}
-
-static BOOLEAN str_starts_with(const char *s, const char *pfx)
-{
-    while (*pfx) {
-        if (*s++ != *pfx++)
-            return FALSE;
-    }
-    return TRUE;
 }
 
 static void map_dsp_path(const char *p, WCHAR *w, u32 cap)

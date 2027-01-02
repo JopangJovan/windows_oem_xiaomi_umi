@@ -170,6 +170,8 @@ static ULONG PitchOf(const ULONG *al)
 static volatile LONG64 g_PendId, g_ShownId;
 static volatile LONG g_ShownSeq, g_VsType = DXGK_INTERRUPT_CRTC_VSYNC;
 
+static VOID PanelKick(VOID);
+static volatile LONG g_LightWant = 1, g_LightDone = 1; /* panel picture on or off, from Windows' display power state */
 static volatile LONG g_ModePq, g_PlanePq = -1, g_ModeTen;
 static VOID Flip(ULONG seg, ULONG64 ad, const ULONG *al, LONG64 id, ULONG flags, const char *how)
 {
@@ -318,7 +320,6 @@ static volatile LONG g_Pct = 73, g_Hz = 60, g_PctDone = -1, g_HzDone = 0 /* unkn
 static KSPIN_LOCK g_RampLock;
 static USHORT g_Ramp[768], g_RampWork[768];
 static BOOLEAN g_RampOn;
-static volatile LONG g_LightWant = 1, g_LightDone = 1; /* panel picture on or off, from Windows' display power state */
 
 static VOID PanelKick(VOID)
 {
@@ -1044,6 +1045,10 @@ static NTSTATUS APIENTRY DSetTimings(IN_CONST_HANDLE h, IN_OUT_PDXGKARG_SETTIMIN
             p->TargetState.ConnectionChangeId = 1;
         p->TargetState.ConnectionStatus = p->Input.VidPnPathUpdates == 3 ? 12 /* LinkConfigurationStarted */ : 14 /* ...Succeeded */;
         p->OutputFlags = 0;
+        /* with this call registered, "screen off" arrives here as a path that is no longer active: no power state and
+         * no other call switches the panel off */
+        InterlockedExchange(&g_LightWant, p->Input.Active);
+        PanelKick();
     }
     return st;
 }
@@ -1906,7 +1911,7 @@ static VOID Stage(const char *n, PUCHAR dev)
 #define DEV32(o) (*(volatile ULONG *)(dev + (o)))
 static PUCHAR volatile g_Adapter;
 
-/* For tests: value UmiGpuStep of the service, read once at the start. 254 = only measure, a step number = always that one */
+/* For tests: value UmiGpuStep of the service, read every second. 254 = only measure, a step number = always that one */
 static ULONG SpeedSetting(VOID)
 {
     extern PUNICODE_STRING g_Reg;
@@ -1992,7 +1997,10 @@ static VOID SpeedThread(PVOID c)
     ULONG i, n, set = SpeedSetting(), low = 0, votes = 0, f[16];
     ULONG64 last = 0, sum = 0, span = 0, looked = 0;
     ULONG samples = 0, off = 0, seen = 0;
-    LONG64 q0 = 0;
+    LONG64 q0 = 0, checked = 0, said = 0;
+    ULONG64 rsum = 0, rspan = 0;
+    LONG seen_flips = 0, window_flips = 0;
+    LONG64 window = 0, boost_end = 0;
     t.QuadPart = -50000000;
     KeDelayExecutionThread(KernelMode, FALSE, &t); /* 5 s: let the start finish */
     pa.QuadPart = 0x3D7E000;
@@ -2002,7 +2010,7 @@ static VOID SpeedThread(PVOID c)
     n = DEV32(0x17CC);
     if (n > 16)
         n = 16;
-    ULONG least = n; /* slowest step for work; the ones below are off and the idle clock */
+    ULONG least = n; /* slowest step for work (the ones below are off and the idle clock) */
     for (i = 0; i < n; ++i) {
         f[i] = DEV32(DEV32(0x1070) & 0x800 ? 0x17E8 + 12 * i : 0x17E4 + 8 * i); /* same choice as Qualcomm's function */
         if (f[i] >= 300000 && least == n)
@@ -2051,7 +2059,33 @@ static VOID SpeedThread(PVOID c)
             ULONG load = us ? (ULONG)(b * 100 / us) : 0, cur = DEV32(0x1988), want = cur;
             sum += b;
             span += us;
-            if (set == 255 && cur < n && least < n) {
+            rsum += b;
+            rspan += us;
+            if ((ULONG64)(q - checked) > (ULONG64)g_Qf) {
+                checked = q;
+                set = SpeedSetting();
+            }
+            if ((ULONG64)(q - said) > 5ull * g_Qf && rspan) { /* what the GPU does while it is being used */
+                if (rsum * 20 > rspan)
+                    L("speed: busy %u%% at step %u, setting %u", (ULONG)(rsum * 100 / rspan), DEV32(0x1988), set);
+                rsum = rspan = 0;
+                said = q;
+            }
+            /* The busy counter alone raises the speed too late for an animation: while the picture is changing (3 new
+             * frames within 0.1 s) run at full speed, and for half a second after. */
+            LONG flips = g_Flips;
+            window_flips += flips - seen_flips;
+            seen_flips = flips;
+            if ((ULONG64)(q - window) > (ULONG64)g_Qf / 10) {
+                if (window_flips >= 3)
+                    boost_end = q + g_Qf / 2;
+                window_flips = 0;
+                window = q;
+            }
+            if (set == 255 && least < n && q < boost_end) {
+                want = n - 1;
+                low = 0;
+            } else if (set == 255 && cur < n && least < n) {
                 ULONG need = load > 85 ? f[n - 1] : (ULONG)((ULONG64)f[cur] * load / 70);
                 for (want = least; want < n - 1 && f[want] < need; ++want)
                     ;

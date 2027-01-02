@@ -26,7 +26,7 @@ Everything in `Drivers/` is the exact set that runs on the phone (2027-01-02).
 | 🧭 Sensor               |       | ✅ |
 | 🛡️ TPM                 | Not possible: Xiaomi's firmware has none | ❌ |
 | 👆 Touch                |       | ✅ |
-| 🔌 Charge               | Did not charge in the last test (USB-PD charger): the charger stays paused and the battery drains | ⚠️ |
+| 🔌 Charge               | Charges from a USB-PD charger at 9 V (13 to 14 W in, about 2 A into the battery, measured on one phone) | ✅ |
 | 📳 Vibration motor      |       | ✅ |
 | 📸 Camera Flash         |       | ✅ |
 | 🏷️ NFC                 |       | ✅ |
@@ -78,7 +78,7 @@ Everything in `Drivers/` is the exact set that runs on the phone (2027-01-02).
 | 🎮 DirectX 12                |                                                  | ✅ |
 | 🌈 HDR                       | Off until you allow it, [see below](#hdr). Night light works with it | ✅  |
 | 📡 5G                        | Windows shows 5G where the network offers it (non-standalone) | ✅  |
-| ⚡ USB-PD fast charging      | 9 V is agreed with the charger, but the battery does not charge | ⚠️ |
+| ⚡ USB-PD fast charging      | 9 V, 2 A                                         | ✅ |
 | 🔋 Wireless charging         | Under 2 W so far, the battery still drains       | ⚠️ |
 | 🔄 Reverse wireless charging |                                                  | ❌ |
 | 📺 IR blaster                |                                                  | ✅ |
@@ -110,10 +110,9 @@ Then turn on Settings > System > Display > HDR > Use HDR. To undo, set the value
 ## Known limits
 
 - Camera: the picture is processed on the CPU, at most 1080p. No full-resolution photos. In dim light the preview drops to about 17 fps.
-- Charging in Windows is not reliable yet. The charging protections in `Source/Battery` (they follow Android's temperature and voltage limits) have not run on a phone and are not in the package in `Drivers/Battery`. Do not use a swollen or damaged battery.
+- Charging has been tried with one USB-PD charger and one battery. The protections in `Source/Battery` follow Android's temperature and voltage limits; their limit cases have not been triggered on a phone. Do not use a swollen or damaged battery.
 - The camera light is at most 150 mA per LED, also for the photo flash. NFC reads tags and cards; payments and card emulation are off.
-- Fingerprint: only fingers registered in Android, and the setup is manual (`install-all.bat` does not install it). The sign-in screen can take about 10 seconds to appear after waking (seen on a Tiny11 build), and the Windows lock screen app has crashed there.
-- With a charger connected, the connection can drop and return every few seconds while charging does not work, and each time Windows turns the screen on. Unplugging stops it.
+- Fingerprint: only fingers registered in Android, and the setup is manual (`install-all.bat` does not install it). The sign-in screen can take about 10 seconds to appear after waking (seen on a Tiny11 build).
 - The GPU speed and voltage follow the load (305 to 587 MHz), and the GPU powers down when idle. The power this saves has not been measured.
 - Calls: the SIM must be in slot 1. Windows recordings use the top microphone; the bottom one is used for calls on the earpiece.
 - At the ear the screen turns black and ignores touches, but the display itself stays on, because long standby is still being tested.

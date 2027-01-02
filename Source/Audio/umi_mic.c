@@ -604,11 +604,6 @@ static BOOLEAN mic_stream_open_hw(void)
 #pragma pack(push, 1)
 
     struct {
-        u32 mod, param;
-        u16 sz, rsv;
-    } hdr;
-
-    struct {
         u16 pool, regions;
         u32 prop;
         u32 lo, hi, sz;
@@ -642,7 +637,6 @@ static BOOLEAN mic_stream_open_hw(void)
     } enc_cfg = {ASM_PARAM_ENCDEC_ENC_CFG, 28, 1, 20, 1, 16, MIC_RATE, 1, 0, {4, 0, 0, 0, 0, 0, 0, 0}};
 
 #pragma pack(pop)
-    u8 pkt[64];
     u32 run[3] = {0, 0, 0};
     UMI_APR_ANSWER ans;
 

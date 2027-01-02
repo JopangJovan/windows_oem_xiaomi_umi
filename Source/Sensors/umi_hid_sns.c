@@ -166,7 +166,6 @@ static BOOLEAN g_GravInit = FALSE;
 static HID_SNS_MAG_IN g_LastMag;   /* 3=mag */
 static HID_SNS_COMP_IN g_LastComp; /* 6=compass */
 static HID_SNS_1VAL_IN g_Last1[6]; /* 4=als, 5=baro */
-static HID_SNS_ORIENT_IN g_LastOrient;
 
 static u16 umi_heading_cdeg(s32 x, s32 y)
 {

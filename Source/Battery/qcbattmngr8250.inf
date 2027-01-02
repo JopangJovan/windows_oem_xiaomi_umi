@@ -3,7 +3,7 @@ Signature="$WINDOWS NT$"
 Class=Battery
 ClassGuid={72631e54-78a4-11d0-bcf7-00aa00b7b32a}
 Provider=%Provider%
-DriverVer=01/01/2027,1.2.0.12
+DriverVer=01/02/2027,1.2.0.15
 CatalogFile=qcbattmngr8250.cat
 PnpLockdown=1
 

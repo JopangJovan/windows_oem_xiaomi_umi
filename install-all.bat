@@ -24,5 +24,7 @@ for %%d in (WLAN Bluetooth Touch Haptics Battery Audio Sensors NFC Flash Infrare
   echo == %%d
   pnputil /add-driver "%D%\%%d\*.inf" /install
 )
+echo == Lock screen
+powershell -NoProfile -ExecutionPolicy Bypass -File "%D%\LockScreen\lockscreen-classes.ps1"
 echo Done. Please restart Windows.
 pause

@@ -5,7 +5,7 @@
 #define CX 539
 #define CY 1906
 #define R  115
-static HANDLE Stop, Parent;
+static HANDLE Stop, Parent, Press;
 static int Lit; static ULONGLONG LitAt;
 static HWND Kick; static int Ticks;    /* full screen, click-through, all but invisible: shown and hidden on the sign-in
                                          desktop, which after a wake is not drawn until something changes */
@@ -54,6 +54,7 @@ static void Light(HWND w, int on)
     if (on == Lit) return;
     Note("light", on);
     Lit = on;
+    if (Press) { if (on) SetEvent(Press); else ResetEvent(Press); } /* the adapter captures only while lit */
     SetLayeredWindowAttributes(w, 0, on ? 255 : 1, LWA_ALPHA);     /* 1 = not visible, but still takes touches */
     if (on) {
         UCHAR full[3] = {3, 100, 100};
@@ -133,6 +134,8 @@ void Entry(void)
     DWORD pid = 0; while (*s >= L'0' && *s <= L'9') pid = pid * 10 + (*s++ - L'0');
     Stop = OpenEventW(SYNCHRONIZE, FALSE, name);
     if (!Stop) ExitProcess(1);
+    WCHAR press[80]; wsprintfW(press, L"%s-press", name);
+    Press = OpenEventW(EVENT_MODIFY_STATE, FALSE, press);
     Parent = pid ? OpenProcess(SYNCHRONIZE, FALSE, pid) : NULL;
     RestoreBrightness();
     while (WaitForSingleObject(Stop, 0) != WAIT_OBJECT_0 && !(Parent && WaitForSingleObject(Parent, 0) == WAIT_OBJECT_0)) {
