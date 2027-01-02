@@ -1,5 +1,7 @@
 # Adreno 650 changes for 32-bit programs: (address, original bytes, new bytes, reason). Made by port32/make32.py
 ARM_D3D11 = [
+    (0x53c06, 'd3f89c38', '4ff00003', 'Descriptor prefetch off: read the setting as 0 (the driver switches it on again after the start); per draw it recounted all textures, samplers and constants'),
+    (0x53f10, 'd3f89c38', '4ff00003', 'Descriptor prefetch off: read the setting as 0 (the driver switches it on again after the start); per draw it recounted all textures, samplers and constants'),
     (0x691be, '13d1', '00bf', 'Compile shaders for GPU 0x6050000 (650). It was left unset, so draws had no shader (D033)'),
     (0x692a4, '00000906', '00000506', 'Compile shaders for GPU 0x6050000 (650), value (D033)'),
     (0x5f0fe, '4ff0020e40f803e0', '0324c4504ff0020e', 'Default render-unit count 2 -> 3 (D029-D032)'),
@@ -38,6 +40,8 @@ ARM_COMPILER = [
     (0x5c6f1c, '002b40f0b980', '00bf00f0b9b8', 'Shader compiler: read the values of a structured/raw buffer one by one (the 650 returns only the first value of a joined read) (P001)'),
 ]
 X86_D3D11 = [
+    (0x9594c, '689d48b9', 'e8031f2a', 'Descriptor prefetch off: read the setting as 0 (the driver switches it on again after the start); per draw it recounted all textures, samplers and constants'),
+    (0x95f08, '689d48b9', 'e8031f2a', 'Descriptor prefetch off: read the setting as 0 (the driver switches it on again after the start); per draw it recounted all textures, samplers and constants'),
     (0xbbf04, 'c102005428c1a052', '1f2003d5a8c0a052', 'Compile shaders for GPU 0x6050000 (650). It was left unset, so draws had no shader (D033)'),
     (0xa8950, '892382520900090b47008052270100b9', '69008052091c11b9470080521f2003d5', 'Default render-unit count 2 -> 3 (D029-D032)'),
     (0x9cbfc, 'df01036be0090054df01056b010e0054', '6400805208788052a84900b94d000014', 'Every chip that reaches this point gets the Adreno 680 feature block, largest tile width 960, 3 render units (D021)'),

@@ -24,7 +24,7 @@ Patching alone is not enough for a working screen. It also needs these, each sta
 
 - `qcsyscache` with this phone's cache sizes. Since revision 5613 the GPU driver no longer switches on its own part of the system cache.
 - `qcpep` with the memory vote (1.0.8250.14), `qcsmmu` for the GPU and the main SMMU, and `qcpil` (loads the video firmware).
-- The UEFI image has to describe the GPU and its SMMU to Windows (`Mu-umi-kona-v15-clean.img`).
+- The UEFI image has to describe the GPU and its SMMU to Windows (built from the current Mu-Silicium).
 - Test signing must be on, and `qcdx8280.cat` has to be made again.
 
 ## Reading the tables

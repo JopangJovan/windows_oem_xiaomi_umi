@@ -7,7 +7,7 @@ These driver files are not perfect, typos may exist, feel free to file an issue 
 
 ## Hardware Support
 
-Everything in `Drivers/` is the exact set that runs on the phone (2027-01-02).
+The drivers in `Drivers/` are the versions that run on the test phone (2027-01-02), with two differences: the phone has an overclocked build of the GPU driver, while the one here keeps the normal 587 MHz maximum (that exact build has not been run on the phone), and its NPU driver is an earlier build of the same version.
 
 | Feature                | Notes | Status |
 |:-----------------------|:------|:------:|
@@ -15,7 +15,7 @@ Everything in `Drivers/` is the exact set that runs on the phone (2027-01-02).
 | ♋ Cellular Calls       |       | ✅ |
 | ♋ Cellular Data        |       | ✅ |
 | ♋ Cellular Texts       | Receiving works. Sending: the network accepted a text to a service number and refused one to a normal number | ⚠️ |
-| ♋ Wifi                 |       | ✅ |
+| ♋ Wi-Fi                |       | ✅ |
 | 📦 UFS                  |       | ✅ |
 | 🔵 Bluetooth            |       | ✅ |
 | 🎆 GPU                  |       | ✅ |
@@ -23,7 +23,7 @@ Everything in `Drivers/` is the exact set that runs on the phone (2027-01-02).
 | 📌 GPS                  |       | ✅ |
 | 🪵 USB                  |       | ✅ |
 | 🔊 Audio                |       | ✅ |
-| 🧭 Sensor               |       | ✅ |
+| 🧭 Sensors              |       | ✅ |
 | 🛡️ TPM                 | Not possible: Xiaomi's firmware has none | ❌ |
 | 👆 Touch                |       | ✅ |
 | 🔌 Charge               | Charges from a USB-PD charger at 9 V (13 to 14 W in, about 2 A into the battery, measured on one phone) | ✅ |
@@ -64,7 +64,7 @@ Everything in `Drivers/` is the exact set that runs on the phone (2027-01-02).
 | Feature               | Notes | Status |
 |:----------------------|:------|:------:|
 | 📲 Brightness control  |       | ✅ |
-| 🎆 X64 simulation      |       | ✅ |
+| 🎆 x64 emulation       |       | ✅ |
 | 🎆 32-bit programs     |                                                | ✅ |
 | 🎞️ Video decoding     |                                                | ✅ |
 | 🎥 Video encoding     |                                                | ✅ |
@@ -104,22 +104,23 @@ Then turn on Settings > System > Display > HDR > Use HDR. To undo, set the value
   3. Delete `umi-modem.install`, create an empty file `umi-modem.on` in the same place and restart. To switch the modem off again, delete `umi-modem.on`.
   - Later, never install or update these packages while the modem runs, the phone can reset. Delete `umi-modem.on` and restart first.
 
-- **Apps come with the drivers:** installing them also installs the call window (with the sound driver; it stays hidden until there is a call), the flashlight icon next to the clock (with the camera flash driver) and Remote Control in the Start menu (with the infrared driver). Nothing has to be copied. Remote Control: 409 air conditioners have full control (power, temperature, mode, fan, swing): their codes in `ac.dat` come from [SmartIR](https://github.com/smartHomeHub/SmartIR) (MIT license, see `SmartIR-LICENSE.txt`). The list here has the 221 remotes of [Flipper-IRDB](https://github.com/Lucaslhm/Flipper-IRDB) that are clearly under CC0. For the full list (2055 remotes) download Flipper-IRDB yourself and run `python3 -I Source/Remote/pack.py FLIPPER-IRDB-FOLDER remotes.dat`, then put `remotes.dat` next to `Remote.exe`. `Remote.exe "TVs\Samsung\AA-00721A" Power` sends one code without a window.
-- **GPU off after two crashes:** if Windows crashes twice in a row shortly after the start, the GPU driver stays off for one start (no blur, slow), so that the phone can be repaired. The next restart tries it again
+- **Apps come with the drivers:** installing them also installs the call window (with the sound driver; it stays hidden until there is a call), the flashlight icon next to the clock (with the camera flash driver) and Remote Control in the Start menu (with the infrared driver). Nothing has to be copied. Remote Control: 409 air conditioners have full control (power, temperature, mode, fan, swing): their codes in `ac.dat` come from [SmartIR](https://github.com/smartHomeHub/SmartIR) (MIT license, see `SmartIR-LICENSE.txt`). The list included here has the 221 remotes of [Flipper-IRDB](https://github.com/Lucaslhm/Flipper-IRDB) that are clearly under CC0. For the full list (2055 remotes) download Flipper-IRDB yourself and run `python3 -I Source/Remote/pack.py FLIPPER-IRDB-FOLDER remotes.dat`, then put `remotes.dat` next to `Remote.exe`. `Remote.exe "TVs\Samsung\AA-00721A" Power` sends one code without a window.
+- **GPU off after two crashes:** if Windows crashes twice in a row shortly after the start, the GPU driver stays off for one start (no blur, slow), so that the phone can be repaired. The next restart tries it again.
 
 ## Known limits
 
 - Camera: the picture is processed on the CPU, at most 1080p. No full-resolution photos. In dim light the preview drops to about 17 fps.
 - Charging has been tried with one USB-PD charger and one battery. The protections in `Source/Battery` follow Android's temperature and voltage limits; their limit cases have not been triggered on a phone. Do not use a swollen or damaged battery.
 - The camera light is at most 150 mA per LED, also for the photo flash. NFC reads tags and cards; payments and card emulation are off.
-- Fingerprint: only fingers registered in Android, and the setup is manual (`install-all.bat` does not install it). The sign-in screen can take about 10 seconds to appear after waking (seen on a Tiny11 build).
+- Fingerprint: only fingers registered in Android, and the setup is manual (`install-all.bat` does not install it). The sign-in screen can take about 10 seconds to appear after waking (seen on a Tiny11 build). Unlocking has not been tried again since the latest driver change (1.0.0.9).
+- Programs that make very many draw calls (such as the WebGL Aquarium with tens of thousands of fish) are limited by the processor time Qualcomm's Direct3D 11 driver needs for each call.
 - The GPU speed and voltage follow the load (305 to 587 MHz), and the GPU powers down when idle. The power this saves has not been measured.
 - Calls: the SIM must be in slot 1. Windows recordings use the top microphone; the bottom one is used for calls on the earpiece.
-- At the ear the screen turns black and ignores touches, but the display itself stays on, because long standby is still being tested.
+- At the ear the screen turns black and ignores touches, but the display itself stays on.
 - Mobile data was tested with one operator on LTE (Indonesia, IPv4). 5G (non-standalone) is shown as 5G. A SIM with a PIN is not tested.
 - AV1 video is decoded by the CPU.
 - No TPM: it would have to run inside the phone's TrustZone, which only accepts firmware signed by Xiaomi, and Xiaomi's firmware has none.
-- Wireless charging gave at most 1.8 W in tests (6 V, 0.28 A), less than the phone uses with the screen on. Above that it stalled; a fix is being tested. More than about 4 W would need the protocol of the receiver chip, which is not done.
+- Wireless charging gave at most 1.8 W in tests (6 V, 0.28 A), less than the phone uses with the screen on. Above that it stalled. More than about 4 W would need the protocol of the receiver chip, which is not done.
 
 ## Sources
 
@@ -127,7 +128,7 @@ Then turn on Settings > System > Display > HDR > Use HDR. To undo, set the value
 |---|---|
 | `Source/QualcommGPU` | GPU patches (list, patcher script), our display and power code, test programs |
 | `Source/SoC` | Patch and build scripts of the Qualcomm SoC drivers |
-| `Source/Audio`, `Battery`, `Bluetooth`, `Camera`, `Flash`, `Haptics`, `Infrared`, `Modem`, `NFC`, `Sensors`, `Touch` | Our own drivers |
+| `Source/Audio`, `Battery`, `Bluetooth`, `Camera`, `Flash`, `Haptics`, `Infrared`, `Modem`, `NFC`, `NPU`, `Sensors`, `Touch` | Our own drivers |
 | `Source/Fingerprint` | Our own fingerprint driver and Windows Hello adapters, with its own build script and [instructions](Source/Fingerprint/README.md) |
 | `Source/CallWindow` | Our own app (not a driver): the call window with accept, mute, loudspeaker, keypad, hold and end call. Built on the phone with `build.cmd` |
 | `Source/Flashlight` | Our own app: flashlight with brightness. Built on the phone with `build.cmd` |
@@ -140,13 +141,13 @@ Then turn on Settings > System > Display > HDR > Use HDR. To undo, set the value
 
 ## Copyright, License, Disclaimers and end user license agreement
 
-**Below notice must be present in all redistributed portions of this software**
+**The notice below must be present in all redistributed portions of this software.**
 
 Please see [LICENSE](LICENSE.md)
 
-## Installing manually
+## Installing
 
-For preserving charset encoding, please checkout with using:
+To keep the file encoding unchanged, clone with:
 
 ```
 git clone -c core.autocrlf=false https://github.com/JopangJovan/windows_oem_xiaomi_umi

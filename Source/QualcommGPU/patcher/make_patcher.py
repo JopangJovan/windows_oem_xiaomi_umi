@@ -341,10 +341,12 @@ GROUPS = {
     'level': 'Feature level',
     'wow': '32-bit programs (the D and P numbers name the same change in the 64-bit files)',
 }
+lab('video', 'Starting a video encoder no longer asks the secure world to move buffers into protected memory: this phone refuses, and Windows stopped (0x10E)', 0x312840)
 # ---- explanations: D3D11 -----------------------------------------------------------------------------------------------------------
 U = {}
-ul_89c = 'Descriptor prefetch off: on every draw the driver counted textures, samplers and constants in 25 slots per shader stage, even when only one constant changed. CPU time per draw 1485 -> 1240 ns'
+ul_89c = 'Descriptor prefetch off: on every draw the driver counted textures, samplers and constants in 25 slots per shader stage, even when only one constant changed. The driver switches the setting on again later, so these writes alone have no effect: see the four reads'
 U.update({r: ('wa', ul_89c) for r in (0xD13B8, 0xD1DE8, 0x2BD134, 0x2BDB30)})
+U.update({r: ('wa', 'Descriptor prefetch off: read the setting as 0. Per draw the driver recounted all textures, samplers and constants; about 10% less CPU time per draw') for r in (0x9ADF0, 0x9B334, 0x26B93C, 0x26BE84)})
 for c, base in (('arm64', 0x144F14), ('arm64ec', 0x34FD1C)):
     U.update(
         {
@@ -735,6 +737,8 @@ for f in files:
         'qcdxarm32compiler8280.dll': 'G',
         'qcdx11chpeum8280.dll': 'H',
         'qcdxchpecompiler8280.dll': 'J',
+        'qcdx12arm32um8280.dll': 'M',
+        'qcdx12chpeum8280.dll': 'N',
         'qcdxkmbase8280.bin': 'A',
         'qcdxkmbase8280_54.bin': 'B',
         'qcdxkmbase8280_75.bin': 'C',
